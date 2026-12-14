@@ -716,7 +716,15 @@ resource "null_resource" "multi_gpu_burn" {
                 limits:
                   nvidia.com/gpu: "1"
       EOF
-      kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default rollout status deployment/multi-gpu-burn --timeout=10m
+      kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default rollout status deployment/multi-gpu-burn --timeout=10m || {
+        echo "--- node allocatable ---"
+        kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' get nodes -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.allocatable.nvidia\.com/gpu}{"\n"}{end}'
+        echo "--- multi-gpu-burn pod events ---"
+        kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default describe pods -l app=multi-gpu-burn
+        echo "--- device plugin pods ---"
+        kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system get pods -o wide | grep -i nvidia || true
+        exit 1
+      }
     EOT
   }
 }
@@ -772,7 +780,15 @@ resource "null_resource" "gpu_burn" {
                 limits:
                   nvidia.com/gpu: "1"
       EOF
-      kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n ${each.key} rollout status deployment/gpu-burn --timeout=10m
+      kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n ${each.key} rollout status deployment/gpu-burn --timeout=10m || {
+        echo "--- node allocatable ---"
+        kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' get nodes -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.allocatable.nvidia\.com/gpu}{"\n"}{end}'
+        echo "--- gpu-burn pod events (${each.key}) ---"
+        kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n ${each.key} describe pods -l app=gpu-burn
+        echo "--- device plugin pods ---"
+        kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system get pods -o wide | grep -i nvidia || true
+        exit 1
+      }
     EOT
   }
 }
@@ -863,7 +879,15 @@ resource "null_resource" "gpu_burn_dra" {
                 claims:
                 - name: gpu
       EOF
-      kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default rollout status deployment/gpu-burn-dra --timeout=10m
+      kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default rollout status deployment/gpu-burn-dra --timeout=10m || {
+        echo "--- DeviceClass / ResourceSlice ---"
+        kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' get deviceclass,resourceslice -o wide
+        echo "--- gpu-burn-dra pod events ---"
+        kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default describe pods -l app=gpu-burn-dra
+        echo "--- DRA driver pods ---"
+        kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n nvidia-dra-driver-gpu get pods -o wide
+        exit 1
+      }
     EOT
   }
 }
