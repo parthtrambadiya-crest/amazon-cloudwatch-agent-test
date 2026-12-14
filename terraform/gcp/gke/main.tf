@@ -615,6 +615,13 @@ resource "google_container_node_pool" "gpu_multi" {
       {
         "ci-test.example.com/multi-gpu"           = "true"
         "gke-no-default-nvidia-gpu-device-plugin" = "true"
+        # The community device-plugin chart's default affinity (and the DRA driver chart's
+        # kubeletPlugin affinity) requires one of a few node labels before it schedules at all --
+        # Node Feature Discovery labels we don't run, or this one. Confirmed the hard way: run
+        # 49281168175 (2026-12-14) showed the device-plugin pod never scheduled at all without it
+        # ("0/2 nodes are available: 1 Insufficient nvidia.com/gpu"). EKS's own node groups set this
+        # unconditionally for the same reason.
+        "nvidia.com/gpu.present" = "true"
       },
       (local.is_gpu || local.is_gpu_dra) ? { "ci-test.example.com/node-color" = "green" } : {},
     )
@@ -645,6 +652,7 @@ resource "google_container_node_pool" "gpu_single" {
     labels = {
       "ci-test.example.com/node-color"          = "green"
       "gke-no-default-nvidia-gpu-device-plugin" = "true"
+      "nvidia.com/gpu.present"                  = "true"
     }
   }
 }
