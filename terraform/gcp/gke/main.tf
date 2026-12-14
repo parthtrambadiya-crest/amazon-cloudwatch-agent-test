@@ -721,8 +721,15 @@ resource "null_resource" "multi_gpu_burn" {
         kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' get nodes -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.allocatable.nvidia\.com/gpu}{"\n"}{end}'
         echo "--- multi-gpu-burn pod events ---"
         kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default describe pods -l app=multi-gpu-burn
-        echo "--- device plugin pods ---"
+        echo "--- multi-gpu-burn container logs ---"
+        kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default logs -l app=multi-gpu-burn --all-containers --tail=200 || true
+        echo "--- kube-system nvidia-related pods ---"
         kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system get pods -o wide | grep -i nvidia || true
+        echo "--- kube-system nvidia-related pod logs ---"
+        for p in $(kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system get pods -o name | grep -i nvidia); do
+          echo "-- $p --"
+          kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system logs "$p" --all-containers --tail=200 || true
+        done
         exit 1
       }
     EOT
@@ -785,8 +792,15 @@ resource "null_resource" "gpu_burn" {
         kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' get nodes -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.allocatable.nvidia\.com/gpu}{"\n"}{end}'
         echo "--- gpu-burn pod events (${each.key}) ---"
         kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n ${each.key} describe pods -l app=gpu-burn
-        echo "--- device plugin pods ---"
+        echo "--- gpu-burn container logs (${each.key}) ---"
+        kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n ${each.key} logs -l app=gpu-burn --all-containers --tail=200 || true
+        echo "--- kube-system nvidia-related pods ---"
         kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system get pods -o wide | grep -i nvidia || true
+        echo "--- kube-system nvidia-related pod logs ---"
+        for p in $(kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system get pods -o name | grep -i nvidia); do
+          echo "-- $p --"
+          kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system logs "$p" --all-containers --tail=200 || true
+        done
         exit 1
       }
     EOT
@@ -884,8 +898,15 @@ resource "null_resource" "gpu_burn_dra" {
         kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' get deviceclass,resourceslice -o wide
         echo "--- gpu-burn-dra pod events ---"
         kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default describe pods -l app=gpu-burn-dra
+        echo "--- gpu-burn-dra container logs ---"
+        kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default logs -l app=gpu-burn-dra --all-containers --tail=200 || true
         echo "--- DRA driver pods ---"
         kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n nvidia-dra-driver-gpu get pods -o wide
+        echo "--- DRA driver pod logs ---"
+        for p in $(kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n nvidia-dra-driver-gpu get pods -o name); do
+          echo "-- $p --"
+          kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n nvidia-dra-driver-gpu logs "$p" --all-containers --tail=200 || true
+        done
         exit 1
       }
     EOT
