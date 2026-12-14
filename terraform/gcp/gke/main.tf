@@ -677,6 +677,12 @@ resource "helm_release" "nvidia_device_plugin" {
   repository = "https://nvidia.github.io/k8s-device-plugin"
   chart      = "nvidia-device-plugin"
   namespace  = "kube-system"
+  # Same reason as helm_release.nvidia_dra_driver's own wait=false: a stuck pod (ContainerCreating,
+  # ERROR_LIBRARY_NOT_FOUND, etc.) fails the whole apply here with a generic "context deadline exceeded"
+  # at Helm's 5-minute default, before any gpu-burn pod gets created at all -- confirmed: run
+  # 49364779669 (2026-12-14), gpu suite, 2 nodes to match. wait=false lets apply continue to the
+  # gpu-burn/multi-gpu-burn resources' own 10-minute diagnostics instead.
+  wait = false
 
   set = [
     { name = "tolerations[0].key", value = "nvidia.com/gpu" },
@@ -745,6 +751,11 @@ resource "null_resource" "multi_gpu_burn" {
         kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default logs -l app=multi-gpu-burn --all-containers --tail=200 || true
         echo "--- kube-system nvidia-related pods ---"
         kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system get pods -o wide | grep -i nvidia || true
+        echo "--- kube-system nvidia-related pod events ---"
+        for p in $(kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system get pods -o name | grep -i nvidia); do
+          echo "-- $p --"
+          kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system describe "$p" || true
+        done
         echo "--- kube-system nvidia-related pod logs ---"
         for p in $(kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system get pods -o name | grep -i nvidia); do
           echo "-- $p --"
@@ -816,6 +827,11 @@ resource "null_resource" "gpu_burn" {
         kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n ${each.key} logs -l app=gpu-burn --all-containers --tail=200 || true
         echo "--- kube-system nvidia-related pods ---"
         kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system get pods -o wide | grep -i nvidia || true
+        echo "--- kube-system nvidia-related pod events ---"
+        for p in $(kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system get pods -o name | grep -i nvidia); do
+          echo "-- $p --"
+          kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system describe "$p" || true
+        done
         echo "--- kube-system nvidia-related pod logs ---"
         for p in $(kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system get pods -o name | grep -i nvidia); do
           echo "-- $p --"
@@ -942,8 +958,16 @@ resource "null_resource" "gpu_burn_dra" {
         kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default describe pods -l app=gpu-burn-dra
         echo "--- gpu-burn-dra container logs ---"
         kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default logs -l app=gpu-burn-dra --all-containers --tail=200 || true
+        echo "--- DRA driver daemonsets (desired/current/ready reveal affinity/toleration mismatches even with 0 pods) ---"
+        kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n nvidia-dra-driver-gpu get daemonsets -o wide
+        kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n nvidia-dra-driver-gpu describe daemonsets || true
         echo "--- DRA driver pods ---"
         kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n nvidia-dra-driver-gpu get pods -o wide
+        echo "--- DRA driver pod events ---"
+        for p in $(kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n nvidia-dra-driver-gpu get pods -o name); do
+          echo "-- $p --"
+          kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n nvidia-dra-driver-gpu describe "$p" || true
+        done
         echo "--- DRA driver pod logs ---"
         for p in $(kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n nvidia-dra-driver-gpu get pods -o name); do
           echo "-- $p --"
