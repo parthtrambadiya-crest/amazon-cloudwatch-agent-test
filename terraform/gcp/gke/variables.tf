@@ -13,8 +13,8 @@ variable "test_dir" {
   type    = string
   default = "./test/gcp/gke"
   validation {
-    condition     = contains(["./test/gcp/gke", "./test/gcp/gke/standard"], var.test_dir)
-    error_message = "test_dir must be \"./test/gcp/gke\" or \"./test/gcp/gke/standard\"."
+    condition     = contains(["./test/gcp/gke", "./test/gcp/gke/standard", "./test/gcp/gke/gpu_filters", "./test/gcp/gke/gpu", "./test/gcp/gke/gpu_dra"], var.test_dir)
+    error_message = "test_dir must be \"./test/gcp/gke\", \"./test/gcp/gke/standard\", \"./test/gcp/gke/gpu_filters\", \"./test/gcp/gke/gpu\", or \"./test/gcp/gke/gpu_dra\"."
   }
 }
 
@@ -84,6 +84,11 @@ variable "cwagent_image_tag" {
   description = "Image tag (build_id / commit SHA)."
 }
 
+variable "helm_chart_repo" {
+  type    = string
+  default = "https://github.com/aws-observability/helm-charts.git"
+}
+
 variable "helm_chart_branch" {
   type    = string
   default = "main"
@@ -93,4 +98,40 @@ variable "helm_set_values" {
   type        = map(string)
   description = "Additional chart values applied after the suite's own values."
   default     = {}
+}
+
+# gpu_filters, gpu and gpu_dra: the multi-GPU node pool all three suites share. nvidia-tesla-t4 x4
+# fits on an n1-standard-16 (GCP's documented valid vCPU range for 4 T4s is 1-96 vCPUs).
+variable "gke_gpu_machine_type" {
+  type    = string
+  default = "n1-standard-16"
+}
+
+variable "gke_gpu_accelerator_type" {
+  type    = string
+  default = "nvidia-tesla-t4"
+}
+
+variable "gke_gpu_accelerator_count" {
+  type    = number
+  default = 4
+}
+
+# gpu_dra only: NVIDIA's GPU DRA driver chart, which replaces the device plugin for that suite.
+variable "nvidia_dra_repo" {
+  type    = string
+  default = "https://helm.ngc.nvidia.com/nvidia"
+}
+
+variable "nvidia_dra_chart_version" {
+  type        = string
+  description = "Empty string lets Helm pick the chart's latest version."
+  default     = ""
+}
+
+# gpu only: the idle single-GPU node pool (host.type contrast against the multi-GPU node above).
+# nvidia-tesla-t4 x1 fits on an n1-standard-4 (GCP's documented valid vCPU range for 1 T4 is 1-48).
+variable "gke_gpu_single_machine_type" {
+  type    = string
+  default = "n1-standard-4"
 }

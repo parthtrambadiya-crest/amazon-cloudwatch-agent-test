@@ -22,9 +22,11 @@ resource "google_container_cluster" "cwagent" {
   # was confirmed as exactly 1 instance on a zonal cluster and may not hold on a regional one.
   # node_locations pins actual node placement to the single zone var.gcp_zone regardless, so this
   # doesn't change node count.
-  location            = local.is_standard ? local.gcp_region : var.gcp_zone
-  node_locations      = local.is_standard ? [var.gcp_zone] : null
-  min_master_version  = var.kubernetes_version
+  location       = local.is_standard ? local.gcp_region : var.gcp_zone
+  node_locations = local.is_standard ? [var.gcp_zone] : null
+  # gpu_dra needs GKE 1.35+ (Standard mode) for DRA support; pinned here only when the caller hasn't
+  # already chosen a version, so an explicit var.kubernetes_version always wins.
+  min_master_version = local.is_gpu_dra && var.kubernetes_version == null ? "1.35" : var.kubernetes_version
   network            = var.gcp_network_name
   subnetwork         = var.gcp_subnetwork_name
 
@@ -203,9 +205,26 @@ locals {
   # ---- Which test suite this run is for -------------------------------------------------------
   # The same stack serves every GKE suite. var.test_dir selects the suite, and the flags below switch
   # the optional resources on or off with `count`.
-  #   test_dir = ./test/gcp/gke          OTLP: default:otel agent plus a load generator
-  #   test_dir = ./test/gcp/gke/standard OTel Container Insights checked in depth, with test workloads
-  is_standard = var.test_dir == "./test/gcp/gke/standard"
+  #   test_dir = ./test/gcp/gke             OTLP: default:otel agent plus a load generator
+  #   test_dir = ./test/gcp/gke/standard    OTel Container Insights checked in depth, with test workloads
+  #   test_dir = ./test/gcp/gke/gpu_filters otelFilters on a multi-GPU node, DCGM metrics
+  #   test_dir = ./test/gcp/gke/gpu         DCGM metrics on an idle single-GPU node and a busy multi-GPU node
+  #   test_dir = ./test/gcp/gke/gpu_dra     DCGM metrics with GPUs allocated via Dynamic Resource Allocation
+  is_standard    = var.test_dir == "./test/gcp/gke/standard"
+  is_gpu_filters = var.test_dir == "./test/gcp/gke/gpu_filters"
+  is_gpu         = var.test_dir == "./test/gcp/gke/gpu"
+  is_gpu_dra     = var.test_dir == "./test/gcp/gke/gpu_dra"
+
+  # All three GPU suites need the multi-GPU node pool and the manually-managed NVIDIA driver. Only
+  # gpu_filters and gpu additionally need the device plugin -- gpu_dra replaces it with the DRA driver,
+  # a different chart entirely (helm_release.nvidia_dra_driver).
+  gpu_suite           = local.is_gpu_filters || local.is_gpu || local.is_gpu_dra
+  needs_device_plugin = local.is_gpu_filters || local.is_gpu
+
+  # One gpu-burn pod per namespace, each with 1 of the GPU node's 4 GPUs. otelFilters.namespaces.exclude
+  # has gpu-drop, so the chart keeps the gpu-drop GPU's metrics and removes their pod, namespace and
+  # container. The other 2 GPUs stay unused.
+  gpu_burn_namespaces = local.is_gpu_filters ? ["gpu-keep", "gpu-drop"] : []
 
   # The region var.gcp_zone (e.g. "us-east1-c") belongs to, by GCP's own <region>-<letter> zone-naming
   # convention -- same derivation as the Go regionFromZone() helper in the test code. Used only to make
@@ -229,6 +248,15 @@ locals {
       "otelContainerInsights.enabled"      = "true"
       "otelContainerInsights.logs.enabled" = "true"
     }
+    "./test/gcp/gke/gpu_filters" = {
+      "otelContainerInsights.enabled" = "true"
+    }
+    "./test/gcp/gke/gpu" = {
+      "otelContainerInsights.enabled" = "true"
+    }
+    "./test/gcp/gke/gpu_dra" = {
+      "otelContainerInsights.enabled" = "true"
+    }
   }
 
   # Final chart values, in increasing priority: common values, then the suite's values, then
@@ -251,7 +279,7 @@ locals {
 data "external" "clone_helm_chart" {
   program = ["bash", "-c", <<-EOT
     rm -rf ./helm-charts
-    git clone -b ${var.helm_chart_branch} https://github.com/aws-observability/helm-charts.git ./helm-charts
+    git clone -b ${var.helm_chart_branch} ${var.helm_chart_repo} ./helm-charts
     echo '{"status":"ready"}'
   EOT
   ]
@@ -263,6 +291,15 @@ resource "helm_release" "aws_observability" {
   namespace = kubernetes_namespace.cwagent.metadata[0].name
 
   set = [for name, value in local.helm_values : { name = name, value = value }]
+
+  # Metric names are case-sensitive. The exclude drops DCGM_FI_DEV_SM_CLOCK, and the lowercase entry
+  # must not drop DCGM_FI_DEV_GPU_TEMP.
+  values = local.is_gpu_filters ? [yamlencode({
+    otelFilters = {
+      namespaces  = { exclude = ["gpu-drop"] }
+      metricNames = { exclude = ["DCGM_FI_DEV_SM_CLOCK", "dcgm_fi_dev_gpu_temp"] }
+    }
+  })] : []
 
   depends_on = [
     data.external.clone_helm_chart,
@@ -304,7 +341,7 @@ resource "null_resource" "restart_pods" {
 #####################################################################
 # See otlp_load_generator.sh for what the payloads carry and why.
 resource "kubernetes_job_v1" "otlp_load" {
-  count = local.is_standard ? 0 : 1
+  count = (local.is_standard || local.gpu_suite) ? 0 : 1
   metadata {
     name      = "otlp-load-generator"
     namespace = kubernetes_namespace.cwagent.metadata[0].name
@@ -537,6 +574,308 @@ resource "null_resource" "standard_workload_ready" {
 }
 
 #####################################################################
+# gpu_filters and gpu: the shared multi-GPU node pool, manually-managed NVIDIA
+# driver + device plugin, and (gpu only) the idle single-GPU node pool.
+# Mirrors terraform/eks/daemon/otel-gpu-filters's and otel-gpu's gpu_multi /
+# gpu_single node groups.
+#####################################################################
+resource "google_container_node_pool" "gpu_multi" {
+  count      = local.gpu_suite ? 1 : 0
+  name       = "gpu-multi"
+  cluster    = google_container_cluster.cwagent.name
+  location   = google_container_cluster.cwagent.location
+  node_count = 1
+
+  node_config {
+    machine_type = var.gke_gpu_machine_type
+    disk_size_gb = 100
+    oauth_scopes = ["https://www.googleapis.com/auth/cloud-platform"]
+
+    # DISABLED, not GKE's own auto-managed driver: the chart's dcgm-exporter DaemonSet only schedules
+    # where cloud.google.com/gke-gpu-driver-version is absent (dcgmExporter.affinityGKE in values.yaml),
+    # which is the label GKE sets only for its own auto-managed driver installations. DISABLED stops
+    # GKE installing the driver itself, but not its own default device plugin DaemonSet, which is a
+    # separate toggle -- confirmed from NVIDIA's own GKE GPU Operator docs, whose DISABLED-mode example
+    # still sets the gke-no-default-nvidia-gpu-device-plugin label below to turn that off. Without it,
+    # GKE's own device plugin and the one installed via helm_release.nvidia_device_plugin would both
+    # try to manage the same GPUs as the nvidia.com/gpu resource.
+    guest_accelerator {
+      type  = var.gke_gpu_accelerator_type
+      count = var.gke_gpu_accelerator_count
+      gpu_driver_installation_config {
+        gpu_driver_version = "DISABLED"
+      }
+    }
+
+    labels = merge(
+      {
+        "ci-test.example.com/multi-gpu"           = "true"
+        "gke-no-default-nvidia-gpu-device-plugin" = "true"
+      },
+      (local.is_gpu || local.is_gpu_dra) ? { "ci-test.example.com/node-color" = "green" } : {},
+    )
+  }
+}
+
+# gpu only: the idle node that contrasts host.type against gpu_multi above.
+resource "google_container_node_pool" "gpu_single" {
+  count      = local.is_gpu ? 1 : 0
+  name       = "gpu-single"
+  cluster    = google_container_cluster.cwagent.name
+  location   = google_container_cluster.cwagent.location
+  node_count = 1
+
+  node_config {
+    machine_type = var.gke_gpu_single_machine_type
+    disk_size_gb = 100
+    oauth_scopes = ["https://www.googleapis.com/auth/cloud-platform"]
+
+    guest_accelerator {
+      type  = var.gke_gpu_accelerator_type
+      count = 1
+      gpu_driver_installation_config {
+        gpu_driver_version = "DISABLED"
+      }
+    }
+
+    labels = {
+      "ci-test.example.com/node-color"          = "green"
+      "gke-no-default-nvidia-gpu-device-plugin" = "true"
+    }
+  }
+}
+
+# GKE's own COS driver-installer DaemonSet, published for exactly this manual/DISABLED case.
+resource "null_resource" "nvidia_driver_installer" {
+  count      = local.gpu_suite ? 1 : 0
+  depends_on = [google_container_node_pool.gpu_multi, google_container_node_pool.gpu_single, local_sensitive_file.kubeconfig]
+  provisioner "local-exec" {
+    command = <<-EOT
+      kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' apply -f https://raw.githubusercontent.com/GoogleCloudPlatform/container-engine-accelerators/master/nvidia-driver-installer/cos/daemonset-preloaded.yaml
+      kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system rollout status daemonset/nvidia-driver-installer --timeout=10m
+    EOT
+  }
+}
+
+resource "helm_release" "nvidia_device_plugin" {
+  count      = local.needs_device_plugin ? 1 : 0
+  name       = "nvidia-device-plugin"
+  repository = "https://nvidia.github.io/k8s-device-plugin"
+  chart      = "nvidia-device-plugin"
+  namespace  = "kube-system"
+
+  set = [
+    { name = "tolerations[0].key", value = "nvidia.com/gpu" },
+    { name = "tolerations[0].operator", value = "Exists" },
+    { name = "tolerations[0].effect", value = "NoSchedule" },
+  ]
+
+  depends_on = [null_resource.nvidia_driver_installer]
+}
+
+# gpu only: one Deployment on the multi-GPU node, holding 1 of its 4 GPUs. The other 3 stay unused,
+# and the idle single-GPU node never gets a workload -- see dcgm_test.go/multi_gpu_test.go's
+# idle-vs-active and host.type checks.
+resource "null_resource" "multi_gpu_burn" {
+  count      = local.is_gpu ? 1 : 0
+  depends_on = [helm_release.nvidia_device_plugin]
+  provisioner "local-exec" {
+    command = <<-EOT
+      cat <<'EOF' | kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' apply -f -
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: multi-gpu-burn
+        namespace: default
+      spec:
+        replicas: 1
+        selector:
+          matchLabels:
+            app: multi-gpu-burn
+        template:
+          metadata:
+            labels:
+              app: multi-gpu-burn
+              ci-test.example.com/pod-color: magenta
+          spec:
+            tolerations:
+            - key: nvidia.com/gpu
+              operator: Exists
+              effect: NoSchedule
+            nodeSelector:
+              ci-test.example.com/multi-gpu: "true"
+            containers:
+            - name: gpu-burn
+              image: chrstnhntschl/gpu_burn:latest
+              args: ["3600"]
+              resources:
+                limits:
+                  nvidia.com/gpu: "1"
+      EOF
+      kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default rollout status deployment/multi-gpu-burn --timeout=10m
+    EOT
+  }
+}
+
+# gpu only: no agent runs, and no test queries, before DCGM has had time to report the single-GPU
+# node's idle series alongside the multi-GPU node's, and metrics have propagated to CloudWatch (same
+# 6-minute wait as terraform/eks/daemon/otel-gpu's validator).
+resource "null_resource" "gpu_workload_ready" {
+  count      = local.is_gpu ? 1 : 0
+  depends_on = [null_resource.restart_pods, null_resource.multi_gpu_burn]
+  provisioner "local-exec" {
+    command = "sleep 360"
+  }
+}
+
+resource "null_resource" "gpu_burn" {
+  for_each   = toset(local.gpu_burn_namespaces)
+  depends_on = [helm_release.nvidia_device_plugin]
+  provisioner "local-exec" {
+    command = <<-EOT
+      cat <<'EOF' | kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' apply -f -
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: ${each.key}
+      ---
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: gpu-burn
+        namespace: ${each.key}
+      spec:
+        replicas: 1
+        selector:
+          matchLabels:
+            app: gpu-burn
+        template:
+          metadata:
+            labels:
+              app: gpu-burn
+          spec:
+            tolerations:
+            - key: nvidia.com/gpu
+              operator: Exists
+              effect: NoSchedule
+            nodeSelector:
+              ci-test.example.com/multi-gpu: "true"
+            containers:
+            - name: gpu-burn
+              image: chrstnhntschl/gpu_burn:latest
+              args: ["3600"]
+              resources:
+                limits:
+                  nvidia.com/gpu: "1"
+      EOF
+      kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n ${each.key} rollout status deployment/gpu-burn --timeout=10m
+    EOT
+  }
+}
+
+# No agent runs before both gpu-burn pods hold their GPUs. Otherwise a GPU exports series without a pod
+# before its pod starts, and they look the same as the stripped gpu-drop GPU (see gpu_filters_test.go).
+resource "null_resource" "gpu_filters_workload_ready" {
+  count      = local.is_gpu_filters ? 1 : 0
+  depends_on = [null_resource.restart_pods, null_resource.gpu_burn]
+  provisioner "local-exec" {
+    command = "sleep 240"
+  }
+}
+
+#####################################################################
+# gpu_dra: the NVIDIA DRA driver chart, replacing the device plugin, and a burn workload that claims 1
+# of the multi-GPU node's 4 GPUs via a ResourceClaimTemplate instead of the nvidia.com/gpu device-plugin
+# resource. Mirrors terraform/eks/daemon/otel-gpu-dra, with the same chart flags.
+#####################################################################
+resource "helm_release" "nvidia_dra_driver" {
+  count            = local.is_gpu_dra ? 1 : 0
+  depends_on       = [google_container_node_pool.gpu_multi, null_resource.nvidia_driver_installer]
+  name             = "nvidia-dra-driver-gpu"
+  repository       = var.nvidia_dra_repo
+  chart            = "nvidia-dra-driver-gpu"
+  namespace        = "nvidia-dra-driver-gpu"
+  create_namespace = true
+  version          = var.nvidia_dra_chart_version != "" ? var.nvidia_dra_chart_version : null
+
+  set = [
+    { name = "gpuResourcesEnabledOverride", value = "true" },
+    { name = "resources.gpus.enabled", value = "true" },
+    { name = "resources.computeDomains.enabled", value = "false" },
+    # nodeSelector map values must be strings; type=string stops the provider coercing "true" to a bool
+    # (which fails DaemonSet unmarshalling).
+    { name = "kubeletPlugin.nodeSelector.ci-test\\.example\\.com/multi-gpu", value = "true", type = "string" },
+  ]
+}
+
+resource "null_resource" "gpu_burn_dra" {
+  count      = local.is_gpu_dra ? 1 : 0
+  depends_on = [helm_release.nvidia_dra_driver]
+  provisioner "local-exec" {
+    command = <<-EOT
+      cat <<'EOF' | kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' apply -f -
+      apiVersion: resource.k8s.io/v1
+      kind: ResourceClaimTemplate
+      metadata:
+        name: gpu-1
+        namespace: default
+      spec:
+        spec:
+          devices:
+            requests:
+            - name: gpu
+              exactly:
+                deviceClassName: gpu.nvidia.com
+                count: 1
+      ---
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: gpu-burn-dra
+        namespace: default
+      spec:
+        replicas: 1
+        revisionHistoryLimit: 2
+        progressDeadlineSeconds: 300
+        selector:
+          matchLabels:
+            app: gpu-burn-dra
+        template:
+          metadata:
+            labels:
+              app: gpu-burn-dra
+              ci-test.example.com/pod-color: magenta
+          spec:
+            nodeSelector:
+              ci-test.example.com/multi-gpu: "true"
+            resourceClaims:
+            - name: gpu
+              resourceClaimTemplateName: gpu-1
+            containers:
+            - name: gpu-burn
+              image: chrstnhntschl/gpu_burn:latest
+              args: ["3600"]
+              resources:
+                claims:
+                - name: gpu
+      EOF
+      kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default rollout status deployment/gpu-burn-dra --timeout=10m
+    EOT
+  }
+}
+
+# No agent runs, and no test queries, before DCGM has correlated the claimed GPU to gpu-burn-dra and
+# metrics have propagated to CloudWatch (same 6-minute wait as terraform/eks/daemon/otel-gpu-dra's
+# validator).
+resource "null_resource" "gpu_dra_workload_ready" {
+  count      = local.is_gpu_dra ? 1 : 0
+  depends_on = [null_resource.restart_pods, null_resource.gpu_burn_dra]
+  provisioner "local-exec" {
+    command = "sleep 360"
+  }
+}
+
+#####################################################################
 # Diagnostics: surface agent pod state and logs in the job output so
 # delivery failures are debuggable after the cluster is destroyed.
 #####################################################################
@@ -548,7 +887,13 @@ resource "null_resource" "agent_diagnostics" {
     EOT
   }
 
-  depends_on = [kubernetes_job_v1.otlp_load, null_resource.standard_workload_ready]
+  depends_on = [
+    kubernetes_job_v1.otlp_load,
+    null_resource.standard_workload_ready,
+    null_resource.gpu_filters_workload_ready,
+    null_resource.gpu_workload_ready,
+    null_resource.gpu_dra_workload_ready,
+  ]
 }
 
 #####################################################################
@@ -580,5 +925,12 @@ resource "null_resource" "integration_test" {
     }
   }
 
-  depends_on = [kubernetes_job_v1.otlp_load, null_resource.standard_workload_ready, null_resource.agent_diagnostics]
+  depends_on = [
+    kubernetes_job_v1.otlp_load,
+    null_resource.standard_workload_ready,
+    null_resource.gpu_filters_workload_ready,
+    null_resource.gpu_workload_ready,
+    null_resource.gpu_dra_workload_ready,
+    null_resource.agent_diagnostics,
+  ]
 }
