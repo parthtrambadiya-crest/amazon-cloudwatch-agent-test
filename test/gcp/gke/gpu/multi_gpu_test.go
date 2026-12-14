@@ -3,7 +3,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT
 
-// Multi-GPU tests validate that the n1-standard-16 node with 4 T4 GPUs
+// Multi-GPU tests validate that the n1-standard-4 node with 2 T4 GPUs
 // produces distinct per-device metric series with correct device attributes.
 
 package gpu
@@ -18,8 +18,13 @@ import (
 )
 
 const (
-	multiGpuInstanceType  = "n1-standard-16"
-	expectedMultiGPUCount = 4
+	multiGpuInstanceType = "n1-standard-4"
+	// expectedMultiGPUCount is 2, not EKS's 4 (its g4dn.12xlarge natively has
+	// 4 T4s) -- 2 is the practical floor for meaningfully testing per-device
+	// correlation (1 claimed, 1 unclaimed), and a smaller accelerator count
+	// is a smaller, easier-to-satisfy GCE capacity request (confirmed a real
+	// GCE_STOCKOUT at 4 in us-east1-c, 2026-12-14).
+	expectedMultiGPUCount = 2
 )
 
 func TestMultiGPUDeviceCount(t *testing.T) {
@@ -159,7 +164,7 @@ func TestMultiGPUCorrelatedPodLabels(t *testing.T) {
 	t.Fatal("No DCGM_FI_DEV_GPU_UTIL result correlated to multi-gpu-burn pod")
 }
 
-// TestMultiGPUHostType validates the n1-standard-16 node reports host.type=n1-standard-16
+// TestMultiGPUHostType validates the n1-standard-4 node reports host.type=n1-standard-4
 // and a valid GCE numeric instance ID.
 func TestMultiGPUHostType(t *testing.T) {
 	t.Parallel()

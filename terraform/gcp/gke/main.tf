@@ -221,9 +221,11 @@ locals {
   gpu_suite           = local.is_gpu_filters || local.is_gpu || local.is_gpu_dra
   needs_device_plugin = local.is_gpu_filters || local.is_gpu
 
-  # One gpu-burn pod per namespace, each with 1 of the GPU node's 4 GPUs. otelFilters.namespaces.exclude
+  # One gpu-burn pod per namespace, each with 1 of the GPU node's 2 GPUs -- both GPUs claimed, none
+  # idle (EKS's original 4-GPU design left 2 GPUs genuinely idle as extra coverage; dropped along with
+  # the accelerator count, see gke_gpu_accelerator_count's own comment). otelFilters.namespaces.exclude
   # has gpu-drop, so the chart keeps the gpu-drop GPU's metrics and removes their pod, namespace and
-  # container. The other 2 GPUs stay unused.
+  # container.
   gpu_burn_namespaces = local.is_gpu_filters ? ["gpu-keep", "gpu-drop"] : []
 
   # The region var.gcp_zone (e.g. "us-east1-c") belongs to, by GCP's own <region>-<letter> zone-naming
@@ -685,7 +687,7 @@ resource "helm_release" "nvidia_device_plugin" {
   depends_on = [null_resource.nvidia_driver_installer]
 }
 
-# gpu only: one Deployment on the multi-GPU node, holding 1 of its 4 GPUs. The other 3 stay unused,
+# gpu only: one Deployment on the multi-GPU node, holding 1 of its 2 GPUs. The other 1 stays unused,
 # and the idle single-GPU node never gets a workload -- see dcgm_test.go/multi_gpu_test.go's
 # idle-vs-active and host.type checks.
 resource "null_resource" "multi_gpu_burn" {
@@ -827,7 +829,7 @@ resource "null_resource" "gpu_filters_workload_ready" {
 
 #####################################################################
 # gpu_dra: the NVIDIA DRA driver chart, replacing the device plugin, and a burn workload that claims 1
-# of the multi-GPU node's 4 GPUs via a ResourceClaimTemplate instead of the nvidia.com/gpu device-plugin
+# of the multi-GPU node's 2 GPUs via a ResourceClaimTemplate instead of the nvidia.com/gpu device-plugin
 # resource. Mirrors terraform/eks/daemon/otel-gpu-dra, with the same chart flags.
 #####################################################################
 resource "helm_release" "nvidia_dra_driver" {

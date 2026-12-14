@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: MIT
 
 // Node-color tests validate that the custom node-color label applied by the
-// GPU cluster's terraform (green on n1-standard-4 + n1-standard-16) propagates
+// GPU cluster's terraform (green on n1-standard-2 + n1-standard-4) propagates
 // to DaemonSet-enriched metrics.
 //
 // Ports the monorepo TestCustomNodeLabels/has_green subtest.

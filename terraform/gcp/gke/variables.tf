@@ -100,11 +100,15 @@ variable "helm_set_values" {
   default     = {}
 }
 
-# gpu_filters, gpu and gpu_dra: the multi-GPU node pool all three suites share. nvidia-tesla-t4 x4
-# fits on an n1-standard-16 (GCP's documented valid vCPU range for 4 T4s is 1-96 vCPUs).
+# gpu_filters, gpu and gpu_dra: the multi-GPU node pool all three suites share. nvidia-tesla-t4 x2
+# fits on an n1-standard-4 (GCP's documented valid vCPU range for 2 T4s is 1-48 vCPUs). 2, not 4: the
+# per-device correlation tests only need 1 claimed/correlated GPU plus 1 unclaimed/uncorrelated one to
+# meaningfully test per-device logic, and a smaller accelerator count is a smaller, easier-to-satisfy
+# capacity request -- confirmed via Cloud Logging that 4xT4 in us-east1-c hit a real GCE_STOCKOUT
+# (2026-12-14), not a code problem.
 variable "gke_gpu_machine_type" {
   type    = string
-  default = "n1-standard-16"
+  default = "n1-standard-4"
 }
 
 variable "gke_gpu_accelerator_type" {
@@ -114,7 +118,7 @@ variable "gke_gpu_accelerator_type" {
 
 variable "gke_gpu_accelerator_count" {
   type    = number
-  default = 4
+  default = 2
 }
 
 # gpu_dra only: NVIDIA's GPU DRA driver chart, which replaces the device plugin for that suite.

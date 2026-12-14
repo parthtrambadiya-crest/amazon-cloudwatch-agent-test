@@ -32,8 +32,11 @@ const (
 	multiGPUNodeLabel = "ci-test.example.com/multi-gpu"
 	gpuResource       = corev1.ResourceName("nvidia.com/gpu")
 	// expectedGPUCount is the number of GPUs on the multi-GPU node. The two
-	// gpu-burn pods use one each, so two GPUs stay unused.
-	expectedGPUCount = 4
+	// gpu-burn pods use one each, so both GPUs are claimed, none idle (EKS's
+	// original 4-GPU design left 2 extra GPUs genuinely idle; dropped here
+	// along with the node's GPU count, since GCE T4 capacity for a 4-GPU
+	// request hit a real stockout).
+	expectedGPUCount = 2
 )
 
 var (

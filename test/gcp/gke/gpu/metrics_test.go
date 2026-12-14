@@ -8,7 +8,7 @@ package gpu
 import "github.com/aws/amazon-cloudwatch-agent-test/util/otelmetrics"
 
 // GCE machine types in the GPU cluster.
-var clusterHostTypes = []string{"n1-standard-4", "n1-standard-16"}
+var clusterHostTypes = []string{"n1-standard-2", "n1-standard-4"}
 
 // --- Metric definitions ---
 
@@ -81,6 +81,6 @@ var gpuInstanceTypes = []struct {
 	InstanceType string
 	Description  string
 }{
-	{"n1-standard-4", "GPU-single"},
-	{"n1-standard-16", "GPU-multi"},
+	{"n1-standard-2", "GPU-single"},
+	{"n1-standard-4", "GPU-multi"},
 }

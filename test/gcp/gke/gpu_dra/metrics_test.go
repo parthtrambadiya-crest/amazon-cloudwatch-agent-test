@@ -7,7 +7,7 @@ package gpu_dra
 
 import "github.com/aws/amazon-cloudwatch-agent-test/util/otelmetrics"
 
-// The DRA cluster has a single multi-GPU node (n1-standard-16, 4 GPUs).
+// The DRA cluster has a single multi-GPU node (n1-standard-4, 2 GPUs).
 var clusterHostTypes = []string{multiGpuInstanceType}
 
 // DCGM metric definitions (same source names as the device-plugin gpu package).

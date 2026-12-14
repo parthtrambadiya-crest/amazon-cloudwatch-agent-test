@@ -16,7 +16,7 @@
 // observe the correlation outcome and mirror the device-plugin multi_gpu_test.
 //
 // Cluster topology:
-//   - 1x n1-standard-16 = 4 T4 GPUs
+//   - 1x n1-standard-4 = 2 T4 GPUs
 //   - GPUs exposed via the NVIDIA DRA driver, not the device plugin
 //   - A burn workload (gpu-burn-dra) claims 1 GPU via DRA
 package gpu_dra
@@ -32,8 +32,13 @@ import (
 )
 
 const (
-	multiGpuInstanceType  = "n1-standard-16"
-	expectedMultiGPUCount = 4
+	multiGpuInstanceType = "n1-standard-4"
+	// expectedMultiGPUCount is 2, not EKS's 4 (its g4dn.12xlarge natively has
+	// 4 T4s) -- same reasoning as the device-plugin gpu package's own
+	// constant: 2 is the practical floor for 1 claimed + 1 unclaimed GPU, and
+	// a smaller accelerator count is a smaller, easier-to-satisfy GCE
+	// capacity request (confirmed a real GCE_STOCKOUT at 4, 2026-12-14).
+	expectedMultiGPUCount = 2
 
 	// burnPodPrefix is the DRA burn workload that claims 1 GPU via a ResourceClaimTemplate.
 	burnPodPrefix        = "gpu-burn-dra"
@@ -79,7 +84,7 @@ func TestGPUDRAConsecutiveIndices(t *testing.T) {
 	}
 }
 
-// TestGPUDRAAllMetricsPerDevice validates every DCGM metric reports for all 4 GPUs.
+// TestGPUDRAAllMetricsPerDevice validates every DCGM metric reports for all 2 GPUs.
 func TestGPUDRAAllMetricsPerDevice(t *testing.T) {
 	t.Parallel()
 	for _, metricName := range dcgmMetricNamesList {
@@ -99,7 +104,7 @@ func TestGPUDRAAllMetricsPerDevice(t *testing.T) {
 }
 
 // TestGPUDRAClaimedVsUnclaimedCorrelation is the DRA-path per-device correlation
-// guard. On a 4-GPU node, the burn pod claims exactly 1 GPU via DRA, so exactly 1
+// guard. On a 2-GPU node, the burn pod claims exactly 1 GPU via DRA, so exactly 1
 // GPU correlates to that pod and the remaining 3 carry NO pod. This fails if DRA
 // correlation collapses GPUs onto one pod, over-correlates unclaimed GPUs, or maps
 // a GPU to the wrong pod.

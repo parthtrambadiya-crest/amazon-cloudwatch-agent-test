@@ -11,10 +11,12 @@
 // attributes anywhere in it).
 //
 // Cluster topology (terraform/gcp/gke, test_dir=./test/gcp/gke/gpu_filters):
-//   - 1 multi-GPU node pool (GCE machine type/accelerator not yet decided)
+//   - 1 multi-GPU node pool (n1-standard-4, 2x nvidia-tesla-t4)
 //   - Node label: ci-test.example.com/multi-gpu=true
 //   - 1 gpu-burn pod in gpu-keep and 1 in gpu-drop, each with 1 GPU
-//   - 2 GPUs that no pod uses
+//   - Both GPUs claimed, none idle (EKS's original 2 genuinely-idle extra
+//     GPUs were dropped along with the node's GPU count; see
+//     expectedGPUCount's own comment in setup_test.go)
 //   - otelFilters.namespaces.exclude: ["gpu-drop"]
 //   - otelFilters.metricNames.exclude: ["DCGM_FI_DEV_SM_CLOCK", "dcgm_fi_dev_gpu_temp"]
 package gpu_filters
