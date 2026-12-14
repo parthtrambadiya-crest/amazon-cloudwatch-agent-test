@@ -682,6 +682,13 @@ resource "helm_release" "nvidia_device_plugin" {
     { name = "tolerations[0].key", value = "nvidia.com/gpu" },
     { name = "tolerations[0].operator", value = "Exists" },
     { name = "tolerations[0].effect", value = "NoSchedule" },
+    # The chart's own default (nvidiaDriverRoot=/) assumes the driver's userspace libraries sit in the
+    # node's normal system library paths, true for EKS's AMI-baked driver but not for GKE's COS
+    # driver-installer DaemonSet, which installs under this path instead -- confirmed from Google's own
+    # GKE DRA setup docs (same driver-installer, same path, regardless of DRA vs. device-plugin use).
+    # Without it: "Failed to initialize NVML: ERROR_LIBRARY_NOT_FOUND", CrashLoopBackOff (run
+    # 49346455995, 2026-12-14).
+    { name = "nvidiaDriverRoot", value = "/home/kubernetes/bin/nvidia" },
   ]
 
   depends_on = [null_resource.nvidia_driver_installer]
@@ -849,6 +856,16 @@ resource "helm_release" "nvidia_dra_driver" {
     # nodeSelector map values must be strings; type=string stops the provider coercing "true" to a bool
     # (which fails DaemonSet unmarshalling).
     { name = "kubeletPlugin.nodeSelector.ci-test\\.example\\.com/multi-gpu", value = "true", type = "string" },
+    # EKS's gpu_dra node group runs untainted (no other workload needs protecting from it, so EKS adds
+    # no taint at all) -- the chart's kubeletPlugin has no default toleration because of that. GKE
+    # auto-taints every GPU node (nvidia.com/gpu=present:NoSchedule) regardless of what we declare, so
+    # without this the kubeletPlugin DaemonSet matches zero nodes and deploys no pods at all. Confirmed
+    # the hard way: run 49346476559 (2026-12-14) showed "No resources found in nvidia-dra-driver-gpu
+    # namespace" after a suspiciously fast 5s helm install -- Helm's --wait considered a 0-desired
+    # DaemonSet already satisfied.
+    { name = "kubeletPlugin.tolerations[0].key", value = "nvidia.com/gpu" },
+    { name = "kubeletPlugin.tolerations[0].operator", value = "Exists" },
+    { name = "kubeletPlugin.tolerations[0].effect", value = "NoSchedule" },
   ]
 }
 
@@ -890,6 +907,10 @@ resource "null_resource" "gpu_burn_dra" {
               app: gpu-burn-dra
               ci-test.example.com/pod-color: magenta
           spec:
+            tolerations:
+            - key: nvidia.com/gpu
+              operator: Exists
+              effect: NoSchedule
             nodeSelector:
               ci-test.example.com/multi-gpu: "true"
             resourceClaims:
