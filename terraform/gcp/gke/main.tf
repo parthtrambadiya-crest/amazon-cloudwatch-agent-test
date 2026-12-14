@@ -684,11 +684,14 @@ resource "helm_release" "nvidia_device_plugin" {
     { name = "tolerations[0].effect", value = "NoSchedule" },
     # The chart's own default (nvidiaDriverRoot=/) assumes the driver's userspace libraries sit in the
     # node's normal system library paths, true for EKS's AMI-baked driver but not for GKE's COS
-    # driver-installer DaemonSet, which installs under this path instead -- confirmed from Google's own
-    # GKE DRA setup docs (same driver-installer, same path, regardless of DRA vs. device-plugin use).
-    # Without it: "Failed to initialize NVML: ERROR_LIBRARY_NOT_FOUND", CrashLoopBackOff (run
-    # 49346455995, 2026-12-14).
-    { name = "nvidiaDriverRoot", value = "/home/kubernetes/bin/nvidia" },
+    # driver-installer DaemonSet. Without it: "Failed to initialize NVML: ERROR_LIBRARY_NOT_FOUND",
+    # CrashLoopBackOff (run 49346455995, 2026-12-14). /home/kubernetes/bin/nvidia (GKE's own DRA setup
+    # docs' recommended path) was tried next and was also wrong for this driver-installer/COS image --
+    # confirmed from the installer's own log (run 49354017322, 2026-12-14): it runs nvidia-installer
+    # with --utility-prefix=/usr/local/nvidia and insmods kernel modules from
+    # /usr/local/nvidia/drivers/*.ko, a good 6 minutes before the device plugin even starts (ruling out
+    # a timing race, not just a wrong path).
+    { name = "nvidiaDriverRoot", value = "/usr/local/nvidia" },
   ]
 
   depends_on = [null_resource.nvidia_driver_installer]
@@ -848,6 +851,11 @@ resource "helm_release" "nvidia_dra_driver" {
   namespace        = "nvidia-dra-driver-gpu"
   create_namespace = true
   version          = var.nvidia_dra_chart_version != "" ? var.nvidia_dra_chart_version : null
+  # Same reason as helm_release.aws_observability: if the kubeletPlugin DaemonSet doesn't reach Ready in
+  # time, wait=true (Helm's default) fails the whole apply with a generic "context deadline exceeded"
+  # and no pod-level detail (confirmed: run 49354033653, 2026-12-14). wait=false lets apply continue to
+  # null_resource.gpu_burn_dra's own diagnostics, which dump the actual pod logs on failure.
+  wait = false
 
   set = [
     { name = "gpuResourcesEnabledOverride", value = "true" },
@@ -866,6 +874,9 @@ resource "helm_release" "nvidia_dra_driver" {
     { name = "kubeletPlugin.tolerations[0].key", value = "nvidia.com/gpu" },
     { name = "kubeletPlugin.tolerations[0].operator", value = "Exists" },
     { name = "kubeletPlugin.tolerations[0].effect", value = "NoSchedule" },
+    # Same fix, same reason as helm_release.nvidia_device_plugin's own nvidiaDriverRoot -- see that
+    # one's comment for how /usr/local/nvidia was confirmed as the real driver-installer path.
+    { name = "nvidiaDriverRoot", value = "/usr/local/nvidia" },
   ]
 }
 
