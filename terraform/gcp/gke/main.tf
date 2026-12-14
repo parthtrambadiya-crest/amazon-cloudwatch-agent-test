@@ -591,19 +591,23 @@ resource "google_container_node_pool" "gpu_multi" {
     disk_size_gb = 100
     oauth_scopes = ["https://www.googleapis.com/auth/cloud-platform"]
 
-    # DISABLED, not GKE's own auto-managed driver: the chart's dcgm-exporter DaemonSet only schedules
-    # where cloud.google.com/gke-gpu-driver-version is absent (dcgmExporter.affinityGKE in values.yaml),
-    # which is the label GKE sets only for its own auto-managed driver installations. DISABLED stops
-    # GKE installing the driver itself, but not its own default device plugin DaemonSet, which is a
-    # separate toggle -- confirmed from NVIDIA's own GKE GPU Operator docs, whose DISABLED-mode example
-    # still sets the gke-no-default-nvidia-gpu-device-plugin label below to turn that off. Without it,
-    # GKE's own device plugin and the one installed via helm_release.nvidia_device_plugin would both
-    # try to manage the same GPUs as the nvidia.com/gpu resource.
+    # Manual driver install, not GKE's own auto-managed driver -- gcloud and NVIDIA's docs call this
+    # "disabled" (gpu-driver-version=disabled), but the terraform-provider-google schema spells the
+    # same enum value INSTALLATION_DISABLED; confirmed from the provider's own error message after
+    # "DISABLED" failed validation on a real apply (run 49273842562, 2026-12-14). The chart's
+    # dcgm-exporter DaemonSet only schedules where cloud.google.com/gke-gpu-driver-version is absent
+    # (dcgmExporter.affinityGKE in values.yaml), which is the label GKE sets only for its own
+    # auto-managed driver installations. This mode stops GKE installing the driver itself, but not its
+    # own default device plugin DaemonSet, which is a separate toggle -- confirmed from NVIDIA's own GKE
+    # GPU Operator docs, whose example still sets the gke-no-default-nvidia-gpu-device-plugin label
+    # below to turn that off. Without it, GKE's own device plugin and the one installed via
+    # helm_release.nvidia_device_plugin would both try to manage the same GPUs as the nvidia.com/gpu
+    # resource.
     guest_accelerator {
       type  = var.gke_gpu_accelerator_type
       count = var.gke_gpu_accelerator_count
       gpu_driver_installation_config {
-        gpu_driver_version = "DISABLED"
+        gpu_driver_version = "INSTALLATION_DISABLED"
       }
     }
 
@@ -634,7 +638,7 @@ resource "google_container_node_pool" "gpu_single" {
       type  = var.gke_gpu_accelerator_type
       count = 1
       gpu_driver_installation_config {
-        gpu_driver_version = "DISABLED"
+        gpu_driver_version = "INSTALLATION_DISABLED"
       }
     }
 
