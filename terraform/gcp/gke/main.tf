@@ -257,6 +257,20 @@ locals {
   # (standard/filters/attr_limit) already passing with 3.8.1.
   gpu_operator_image_tag_override = { "manager.image.tag" = "3.9.0" }
 
+  # dcgm-exporter needs the same NVML/driver visibility fix as helm_release.nvidia_device_plugin's
+  # own nvidiaDriverRoot -- GKE's own device-plugin model only mounts the driver automatically under
+  # gpu-driver-version=default/latest, not disabled (confirmed: run 49561784344, 2026-12-15,
+  # dcgm-exporter CrashLoopBackOff with "Cannot init NVML library; err: ERROR_LIBRARY_NOT_FOUND").
+  # Needs the chart-fork fix (AniketK-Crest/helm-charts@feat/gcp-host-type, commit bdccc9b1)
+  # exposing dcgmExporter.nvidiaDriverRoot/nvidiaDriverRootContainerPath for this. privileged is set
+  # for the same reason as the device-plugin's own securityContext override -- the chart's default
+  # (SYS_ADMIN capability only) isn't enough to actually read /dev/nvidia* without the NVIDIA
+  # Container Toolkit's own CDI-based device injection, which isn't present here either.
+  gpu_dcgm_driver_override = {
+    "dcgmExporter.nvidiaDriverRoot"           = "/home/kubernetes/bin/nvidia"
+    "dcgmExporter.securityContext.privileged" = "true"
+  }
+
   # Chart values that differ per suite, keyed by test_dir, merged over the common values below.
   # Application Signals and container logs stay off for every suite: Application Signals has no GKE
   # support in the chart, and the chart's fluent-bit has no GKE web-identity wiring.
@@ -272,14 +286,17 @@ locals {
     "./test/gcp/gke/gpu_filters" = merge(
       { "otelContainerInsights.enabled" = "true" },
       local.gpu_operator_image_tag_override,
+      local.gpu_dcgm_driver_override,
     )
     "./test/gcp/gke/gpu" = merge(
       { "otelContainerInsights.enabled" = "true" },
       local.gpu_operator_image_tag_override,
+      local.gpu_dcgm_driver_override,
     )
     "./test/gcp/gke/gpu_dra" = merge(
       { "otelContainerInsights.enabled" = "true" },
       local.gpu_operator_image_tag_override,
+      local.gpu_dcgm_driver_override,
     )
   }
 
