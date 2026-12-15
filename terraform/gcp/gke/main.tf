@@ -354,16 +354,31 @@ resource "helm_release" "aws_observability" {
 # retry logic, no action needed from us). Waiting here for the pods to actually report Ready, instead
 # of folding that variable startup time into the *_workload_ready resources' fixed propagation-delay
 # sleep, means that sleep only has to cover the one thing it was sized for.
+#
+# Uses `kubectl rollout status` on the DaemonSet, not `kubectl wait` on pods matched by a label --
+# `kubectl wait` only operates on whichever pods already exist at the instant it runs, so on the gpu
+# suite (two GPU node pools, two expected dcgm-exporter pods) it reported success after confirming
+# only the one pod that happened to exist already, never noticing the second pod didn't even exist
+# yet (confirmed: run 49595674519, 2026-12-15 -- "pod/dcgm-exporter-z6vkz condition met" after 27s,
+# while the other pod took 7+ minutes to even get created). `rollout status` instead tracks the
+# DaemonSet's own desiredNumberScheduled/numberReady fields, which stay accurate regardless of when
+# each pod actually gets created.
 resource "null_resource" "dcgm_exporter_ready" {
   count      = local.gpu_suite ? 1 : 0
   depends_on = [helm_release.aws_observability]
   provisioner "local-exec" {
     command = <<-EOT
+      DS=""
       for i in $(seq 1 30); do
-        ${local.kubectl} get pods -l k8s-app=dcgm-exporter -o name 2>/dev/null | grep -q . && break
+        DS=$(${local.kubectl} get daemonset -l k8s-app=dcgm-exporter -o name 2>/dev/null)
+        [ -n "$DS" ] && break
         sleep 10
       done
-      ${local.kubectl} wait --for=condition=Ready pod -l k8s-app=dcgm-exporter --timeout=10m || {
+      if [ -z "$DS" ]; then
+        echo "--- dcgm-exporter DaemonSet never appeared ---"
+        exit 0
+      fi
+      ${local.kubectl} rollout status "$DS" --timeout=10m || {
         echo "--- dcgm-exporter pods never reached Ready ---"
         ${local.kubectl} get pods -l k8s-app=dcgm-exporter -o wide || true
         for p in $(${local.kubectl} get pods -l k8s-app=dcgm-exporter -o name); do
