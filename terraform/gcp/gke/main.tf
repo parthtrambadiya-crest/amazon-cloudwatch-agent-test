@@ -222,12 +222,12 @@ locals {
   needs_device_plugin = local.is_gpu_filters || local.is_gpu
 
   # All three GPU suites use gpu-driver-version=disabled (a hard requirement for gpu_dra; kept uniform
-  # for gpu_filters/gpu too, since it's what the chart's own dcgm-exporter affinity needs -- see
-  # dcgmExporter.affinityGKE's own comment below) and self-install the driver via
-  # null_resource.nvidia_driver_installer, which runs GKE's own real driver-installation tool
-  # (cos-gpu-installer) directly rather than relying on GKE's bundled wrapper (which only runs that tool
-  # when gke-no-default-nvidia-gpu-device-plugin is unset -- confirmed GKE bundles driver-install and
-  # device-plugin into the same pod, so the label suppresses both together, not just the device plugin).
+  # for gpu_filters/gpu too, since GKE's auto-managed mode (DEFAULT/LATEST) bundles driver-install and
+  # device-plugin into the same pod -- confirmed no way to get the driver installed that way while still
+  # keeping our own chart's device-plugin/dcgm-exporter in the test path). Driver install is instead done
+  # via null_resource.nvidia_driver_installer, which runs GKE's own real driver-installation tool
+  # (cos-gpu-installer) directly, rather than relying on GKE's bundled wrapper (which only runs that tool
+  # when gke-no-default-nvidia-gpu-device-plugin is unset).
   gke_driver_version = "INSTALLATION_DISABLED"
 
   # One gpu-burn pod per namespace, each with 1 of the GPU node's 2 GPUs -- both GPUs claimed, none
@@ -602,11 +602,9 @@ resource "google_container_node_pool" "gpu_multi" {
     disk_size_gb = 100
     oauth_scopes = ["https://www.googleapis.com/auth/cloud-platform"]
 
-    # local.gke_driver_version's own comment covers why this is uniform across suites. The chart's
-    # dcgm-exporter DaemonSet only schedules where cloud.google.com/gke-gpu-driver-version is absent
-    # (dcgmExporter.affinityGKE in values.yaml) -- the label GKE sets only for its own auto-managed
-    # driver installations -- so staying on INSTALLATION_DISABLED keeps the chart's own dcgm-exporter
-    # in the test path for every GPU suite.
+    # local.gke_driver_version's own comment covers why this is uniform across suites: staying on
+    # INSTALLATION_DISABLED keeps the chart's own device-plugin/dcgm-exporter in the test path for every
+    # GPU suite instead of GKE's bundled equivalents.
     guest_accelerator {
       type  = var.gke_gpu_accelerator_type
       count = var.gke_gpu_accelerator_count

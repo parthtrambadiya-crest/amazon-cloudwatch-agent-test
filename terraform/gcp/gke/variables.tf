@@ -85,13 +85,20 @@ variable "cwagent_image_tag" {
 }
 
 variable "helm_chart_repo" {
-  type    = string
-  default = "https://github.com/aws-observability/helm-charts.git"
+  type = string
+  # TEMPORARY: points at the fork with GKE dcgm-exporter support (affinityGKE + NVML LD_LIBRARY_PATH
+  # fix, upstream PR aws-observability/helm-charts#391) plus the host.type fix this suite also needs on
+  # top of it (no write access to push the second onto the PR's own branch). Revert to the real
+  # upstream URL once #391 merges or an equivalent fix lands there. The CI dispatch must also pass
+  # helm_chart_branch=feat/gcp-host-type explicitly -- the workflow's own branch-resolution step only
+  # looks at aws-observability/helm-charts' release-* branches otherwise.
+  default = "https://github.com/AniketK-Crest/helm-charts.git"
 }
 
 variable "helm_chart_branch" {
-  type    = string
-  default = "main"
+  type = string
+  # TEMPORARY, paired with helm_chart_repo's own fork override above -- see that variable's comment.
+  default = "feat/gcp-host-type"
 }
 
 variable "helm_set_values" {
