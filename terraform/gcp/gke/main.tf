@@ -373,8 +373,20 @@ resource "helm_release" "aws_observability" {
 # DaemonSet's own desiredNumberScheduled/numberReady fields, which stay accurate regardless of when
 # each pod actually gets created.
 resource "null_resource" "dcgm_exporter_ready" {
-  count      = local.gpu_suite ? 1 : 0
-  depends_on = [helm_release.aws_observability]
+  count = local.gpu_suite ? 1 : 0
+  # Must wait for both GPU node pools to exist, not just the chart install -- without this, the
+  # DaemonSet's own desiredNumberScheduled can still be artificially low (counting only whichever
+  # nodes already existed at the moment this ran), so rollout status reports "done" correctly for
+  # that stale count and this resource finishes seconds after being created, long before the actual
+  # GPU nodes are even registered. Confirmed: run 49614009312, 2026-12-15 -- this resource completed
+  # in 4s, a full 5 minutes before null_resource.nvidia_driver_installer even started, and the idle
+  # node's DCGM metrics never showed up at all for the rest of that run.
+  depends_on = [
+    helm_release.aws_observability,
+    google_container_node_pool.gpu_multi,
+    google_container_node_pool.gpu_single,
+    null_resource.nvidia_driver_installer,
+  ]
   provisioner "local-exec" {
     command = <<-EOT
       DS=""
