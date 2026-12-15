@@ -167,9 +167,9 @@ func TestDCGMDeviceAttributes(t *testing.T) {
 				require.True(t, hasModel, "%s missing datapoint modelName", metricName)
 				require.True(t, model != "", "%s has empty datapoint modelName", metricName)
 
-				driverVer, hasDriver := r.Labels.Datapoint["DCGM_FI_DRIVER_VERSION"]
-				require.True(t, hasDriver, "%s missing datapoint DCGM_FI_DRIVER_VERSION", metricName)
-				require.True(t, driverVer != "", "%s has empty datapoint DCGM_FI_DRIVER_VERSION", metricName)
+				// No DCGM_FI_DRIVER_VERSION check here, unlike the gpu package's own version of this
+				// test: GKE's managed dcgm-exporter's collector field list isn't configurable by us,
+				// and doesn't include it (confirmed empirically -- every datapoint here lacks it).
 			}
 		})
 	}
