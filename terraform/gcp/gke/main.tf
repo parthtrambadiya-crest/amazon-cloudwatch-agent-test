@@ -815,12 +815,18 @@ resource "null_resource" "nvidia_device_plugin_dev_mount" {
   depends_on = [helm_release.nvidia_device_plugin]
   provisioner "local-exec" {
     command = <<-EOT
-      DS=$(kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system get daemonset -l app.kubernetes.io/instance=nvidia-device-plugin,app.kubernetes.io/name=nvidia-device-plugin -o name)
+      # Not a label selector: the chart also creates a separate mps-control-daemon DaemonSet sharing
+      # app.kubernetes.io/instance/name with this one, so a selector-based lookup here returned two
+      # objects on one newline-joined line and broke kubectl's resource/name parsing (confirmed: run
+      # 49518974706/49519126547, 2026-12-15, "arguments in resource/name form may not have more than
+      # one slash"). The release name matches the chart name, so its DaemonSet's real name is exactly
+      # the release name below -- no ambiguity.
+      DS=daemonset/nvidia-device-plugin
       kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system patch "$DS" --type=json -p='[
         {"op": "add", "path": "/spec/template/spec/volumes/-", "value": {"name": "dev", "hostPath": {"path": "/dev"}}},
         {"op": "add", "path": "/spec/template/spec/containers/0/volumeMounts/-", "value": {"name": "dev", "mountPath": "/dev"}}
       ]'
-      kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system delete pod -l app.kubernetes.io/instance=nvidia-device-plugin,app.kubernetes.io/name=nvidia-device-plugin --wait=false
+      kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system get pods -o name | grep '^pod/nvidia-device-plugin-' | grep -v mps-control-daemon | xargs -r -n1 kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system delete --wait=false
       kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system rollout status "$DS" --timeout=5m
     EOT
   }
