@@ -667,6 +667,14 @@ resource "null_resource" "nvidia_driver_installer" {
     command = <<-EOT
       kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' apply -f https://raw.githubusercontent.com/GoogleCloudPlatform/container-engine-accelerators/master/nvidia-driver-installer/cos/daemonset-preloaded.yaml
       kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system rollout status daemonset/nvidia-driver-installer --timeout=10m
+      # /usr/local/nvidia rejected a hostPath mount elsewhere as "not a directory" despite the installer
+      # writing driver files through it (run 49371372089, 2026-12-14) -- almost certainly a symlink on
+      # this COS image, not a plain directory. Resolve its real target here, once, from the
+      # driver-installer pod's own host filesystem access, instead of guessing a third path blind.
+      for p in $(kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system get pods -o name | grep nvidia-driver-installer); do
+        echo "--- $p: /usr/local/nvidia and /home/kubernetes/bin/nvidia layout ---"
+        kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system exec "$p" -- sh -c 'ls -la /usr/local/nvidia 2>&1; echo ---; readlink -f /usr/local/nvidia 2>&1; echo ---; ls -la /home/kubernetes/bin/nvidia 2>&1; echo ---; ls -la /home/kubernetes/bin/nvidia/lib64 2>&1' || true
+      done
     EOT
   }
 }
@@ -890,6 +898,13 @@ resource "helm_release" "nvidia_dra_driver" {
     { name = "kubeletPlugin.tolerations[0].key", value = "nvidia.com/gpu" },
     { name = "kubeletPlugin.tolerations[0].operator", value = "Exists" },
     { name = "kubeletPlugin.tolerations[0].effect", value = "NoSchedule" },
+    # The chart's default kubeletPlugin pod template requests a system-critical PriorityClass
+    # (system-node-critical/system-cluster-critical). GKE restricts those to kube-system via a resource
+    # quota scope; this chart installs into its own namespace (nvidia-dra-driver-gpu), same as EKS's own
+    # terraform does, so this is a GKE-side quota restriction, not something wrong in the port. Without
+    # this override: "Error creating: insufficient quota to match these scopes" from the
+    # daemonset-controller itself, 0 pods ever created (run 49371391594, 2026-12-14).
+    { name = "kubeletPlugin.priorityClassName", value = "" },
     # Same fix, same reason as helm_release.nvidia_device_plugin's own nvidiaDriverRoot -- see that
     # one's comment for how /usr/local/nvidia was confirmed as the real driver-installer path.
     { name = "nvidiaDriverRoot", value = "/usr/local/nvidia" },
