@@ -141,8 +141,13 @@ variable "nvidia_dra_chart_version" {
 }
 
 # gpu only: the idle single-GPU node pool (host.type contrast against the multi-GPU node above).
-# nvidia-tesla-t4 x1 fits on an n1-standard-4 (GCP's documented valid vCPU range for 1 T4 is 1-48).
+# nvidia-tesla-t4 x1 fits on an n1-standard-2 (GCP's documented valid vCPU range for 1 T4 is 1-48).
+# Must differ from gke_gpu_machine_type above -- the Go tests tell the idle node apart from the
+# multi-GPU node by host-type label value alone. Confirmed the hard way: this had regressed to the
+# same value as gke_gpu_machine_type (n1-standard-4), silently merging both node pools' DCGM series
+# under one host-type value and failing every idle-node-specific check plus the multi-GPU UUID/count
+# checks (run 49625381627, 2026-12-15).
 variable "gke_gpu_single_machine_type" {
   type    = string
-  default = "n1-standard-4"
+  default = "n1-standard-2"
 }
