@@ -7,8 +7,8 @@ package gpu
 
 import "github.com/aws/amazon-cloudwatch-agent-test/util/otelmetrics"
 
-// GCE machine types in the GPU cluster.
-var clusterHostTypes = []string{"n1-standard-2", "n1-standard-4"}
+// GKE node pool names in the GPU cluster.
+var clusterHostTypes = []string{"gpu-single", "gpu-multi"}
 
 // --- Metric definitions ---
 
@@ -79,15 +79,18 @@ const podColorLabel = "k8s.pod.label.ci-test.example.com/pod-color"
 // hostTypeAttr is used instead of the semconv host.type resource attribute: GKE's own `gcp`
 // resourcedetection detector does not actually populate host.type, even with it explicitly enabled
 // in the collector config (confirmed empirically -- a real CloudWatch metric for this cluster had
-// no host.type attribute at all). The terraform sets this node label directly on every GPU node
-// pool instead, and it promotes correctly like any other custom node label.
-const hostTypeAttr = "k8s.node.label.ci-test.example.com/host-type"
+// no host.type attribute at all). cloud.google.com/gke-nodepool is set automatically by GKE itself
+// on every node (confirmed reliably populated, unlike a custom label we'd have to maintain
+// ourselves -- and did once get wrong, see gke_gpu_single_machine_type's own comment), so node pool
+// name (gpu-single/gpu-multi/gpu-managed) is what actually distinguishes nodes here, not a GCE
+// machine-type string.
+const hostTypeAttr = "k8s.node.label.cloud.google.com/gke-nodepool"
 
-// gpuInstanceTypes lists GCE machine types with NVIDIA GPUs in this cluster.
-var gpuInstanceTypes = []struct {
-	InstanceType string
-	Description  string
+// gpuNodePools lists the GKE node pools with NVIDIA GPUs in this cluster.
+var gpuNodePools = []struct {
+	NodePool    string
+	Description string
 }{
-	{"n1-standard-2", "GPU-single"},
-	{"n1-standard-4", "GPU-multi"},
+	{"gpu-single", "GPU-single"},
+	{"gpu-multi", "GPU-multi"},
 }

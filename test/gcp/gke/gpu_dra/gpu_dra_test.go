@@ -16,7 +16,7 @@
 // observe the correlation outcome and mirror the device-plugin multi_gpu_test.
 //
 // Cluster topology:
-//   - 1x n1-standard-4 = 2 T4 GPUs
+//   - 1x gpu-multi node = 2 T4 GPUs
 //   - GPUs exposed via the NVIDIA DRA driver, not the device plugin
 //   - A burn workload (gpu-burn-dra) claims 1 GPU via DRA
 package gpu_dra
@@ -32,7 +32,7 @@ import (
 )
 
 const (
-	multiGpuInstanceType = "n1-standard-4"
+	multiGpuNodePool = "gpu-multi"
 	// expectedMultiGPUCount is 2, not EKS's 4 (its g4dn.12xlarge natively has
 	// 4 T4s) -- same reasoning as the device-plugin gpu package's own
 	// constant: 2 is the practical floor for 1 claimed + 1 unclaimed GPU, and
@@ -53,12 +53,12 @@ func TestGPUDRADeviceCount(t *testing.T) {
 	require.NoError(t, err, "querying DCGM_FI_DEV_GPU_UTIL")
 	require.NotEmpty(t, results, "DCGM_FI_DEV_GPU_UTIL not available")
 
-	multi := filterByHostType(results, multiGpuInstanceType)
-	require.True(t, len(multi) > 0, "No DCGM_FI_DEV_GPU_UTIL results from %s node", multiGpuInstanceType)
+	multi := filterByHostType(results, multiGpuNodePool)
+	require.True(t, len(multi) > 0, "No DCGM_FI_DEV_GPU_UTIL results from %s node", multiGpuNodePool)
 
 	gpus := uniqueDatapointValues(multi, "gpu")
 	require.Equal(t, expectedMultiGPUCount, len(gpus),
-		"Expected %d distinct gpu on %s, got %d: %v", expectedMultiGPUCount, multiGpuInstanceType, len(gpus), gpus)
+		"Expected %d distinct gpu on %s, got %d: %v", expectedMultiGPUCount, multiGpuNodePool, len(gpus), gpus)
 }
 
 // TestGPUDRAConsecutiveIndices validates GPU indices are 0..N-1.
@@ -66,8 +66,8 @@ func TestGPUDRAConsecutiveIndices(t *testing.T) {
 	t.Parallel()
 	results, err := queryCache.Get(context.Background(), "DCGM_FI_DEV_GPU_UTIL")
 	require.NoError(t, err, "querying DCGM_FI_DEV_GPU_UTIL")
-	multi := filterByHostType(results, multiGpuInstanceType)
-	require.True(t, len(multi) > 0, "No results from %s node", multiGpuInstanceType)
+	multi := filterByHostType(results, multiGpuNodePool)
+	require.True(t, len(multi) > 0, "No results from %s node", multiGpuNodePool)
 
 	gpus := uniqueDatapointValues(multi, "gpu")
 	require.Equal(t, expectedMultiGPUCount, len(gpus), "Expected %d GPU indices, got %d: %v", expectedMultiGPUCount, len(gpus), gpus)
@@ -93,8 +93,8 @@ func TestGPUDRAAllMetricsPerDevice(t *testing.T) {
 			t.Parallel()
 			results, err := queryCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
-			multi := filterByHostType(results, multiGpuInstanceType)
-			require.True(t, len(multi) > 0, "No %s results from %s node", metricName, multiGpuInstanceType)
+			multi := filterByHostType(results, multiGpuNodePool)
+			require.True(t, len(multi) > 0, "No %s results from %s node", metricName, multiGpuNodePool)
 
 			gpus := uniqueDatapointValues(multi, "gpu")
 			require.Equal(t, expectedMultiGPUCount, len(gpus),
@@ -112,8 +112,8 @@ func TestGPUDRAClaimedVsUnclaimedCorrelation(t *testing.T) {
 	t.Parallel()
 	results, err := queryCache.Get(context.Background(), "DCGM_FI_DEV_GPU_UTIL")
 	require.NoError(t, err, "querying DCGM_FI_DEV_GPU_UTIL")
-	multi := filterByHostType(results, multiGpuInstanceType)
-	require.NotEmpty(t, multi, "No DCGM_FI_DEV_GPU_UTIL results from %s node", multiGpuInstanceType)
+	multi := filterByHostType(results, multiGpuNodePool)
+	require.NotEmpty(t, multi, "No DCGM_FI_DEV_GPU_UTIL results from %s node", multiGpuNodePool)
 
 	// For each GPU, collect the distinct pods it is attributed to (empty = unclaimed).
 	gpuPods := make(map[string]map[string]struct{})

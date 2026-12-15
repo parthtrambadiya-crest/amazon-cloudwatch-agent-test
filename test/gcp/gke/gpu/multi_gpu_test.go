@@ -3,7 +3,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT
 
-// Multi-GPU tests validate that the n1-standard-4 node with 2 T4 GPUs
+// Multi-GPU tests validate that the gpu-multi node with 2 T4 GPUs
 // produces distinct per-device metric series with correct device attributes.
 
 package gpu
@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	multiGpuInstanceType = "n1-standard-4"
+	multiGpuNodePool = "gpu-multi"
 	// expectedMultiGPUCount is 2, not EKS's 4 (its g4dn.12xlarge natively has
 	// 4 T4s) -- 2 is the practical floor for meaningfully testing per-device
 	// correlation (1 claimed, 1 unclaimed), and a smaller accelerator count
@@ -33,13 +33,13 @@ func TestMultiGPUDeviceCount(t *testing.T) {
 	require.NoError(t, err, "querying DCGM_FI_DEV_GPU_UTIL")
 	require.NotEmpty(t, results, "DCGM_FI_DEV_GPU_UTIL not available")
 
-	multiGPU := filterByHostType(results, multiGpuInstanceType)
+	multiGPU := filterByHostType(results, multiGpuNodePool)
 	require.True(t, len(multiGPU) > 0,
-		"No DCGM_FI_DEV_GPU_UTIL results from %s node", multiGpuInstanceType)
+		"No DCGM_FI_DEV_GPU_UTIL results from %s node", multiGpuNodePool)
 
 	gpus := uniqueDatapointValues(multiGPU, "gpu")
 	require.Equal(t, expectedMultiGPUCount, len(gpus), "Expected %d distinct gpu on %s, got %d: %v",
-		expectedMultiGPUCount, multiGpuInstanceType, len(gpus), gpus)
+		expectedMultiGPUCount, multiGpuNodePool, len(gpus), gpus)
 }
 
 func TestMultiGPUUniqueUUIDs(t *testing.T) {
@@ -48,8 +48,8 @@ func TestMultiGPUUniqueUUIDs(t *testing.T) {
 	require.NoError(t, err, "querying DCGM_FI_DEV_GPU_UTIL")
 	require.NotEmpty(t, results, "DCGM_FI_DEV_GPU_UTIL not available")
 
-	multiGPU := filterByHostType(results, multiGpuInstanceType)
-	require.True(t, len(multiGPU) > 0, "No results from %s node", multiGpuInstanceType)
+	multiGPU := filterByHostType(results, multiGpuNodePool)
+	require.True(t, len(multiGPU) > 0, "No results from %s node", multiGpuNodePool)
 
 	uuids := uniqueDatapointValues(multiGPU, "UUID")
 	require.Equal(t, expectedMultiGPUCount, len(uuids), "Expected %d unique UUIDs, got %d", expectedMultiGPUCount, len(uuids))
@@ -65,8 +65,8 @@ func TestMultiGPUConsecutiveIndices(t *testing.T) {
 	require.NoError(t, err, "querying DCGM_FI_DEV_GPU_UTIL")
 	require.NotEmpty(t, results, "DCGM_FI_DEV_GPU_UTIL not available")
 
-	multiGPU := filterByHostType(results, multiGpuInstanceType)
-	require.True(t, len(multiGPU) > 0, "No results from %s node", multiGpuInstanceType)
+	multiGPU := filterByHostType(results, multiGpuNodePool)
+	require.True(t, len(multiGPU) > 0, "No results from %s node", multiGpuNodePool)
 
 	gpus := uniqueDatapointValues(multiGPU, "gpu")
 	require.Equal(t, expectedMultiGPUCount, len(gpus), "Expected %d GPU indices, got %d: %v", expectedMultiGPUCount, len(gpus), gpus)
@@ -91,8 +91,8 @@ func TestMultiGPUAllMetricsPerDevice(t *testing.T) {
 			t.Parallel()
 			results, err := queryCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
-			multiGPU := filterByHostType(results, multiGpuInstanceType)
-			require.True(t, len(multiGPU) > 0, "No %s results from %s node", metricName, multiGpuInstanceType)
+			multiGPU := filterByHostType(results, multiGpuNodePool)
+			require.True(t, len(multiGPU) > 0, "No %s results from %s node", metricName, multiGpuNodePool)
 
 			gpus := uniqueDatapointValues(multiGPU, "gpu")
 			require.Equal(t, expectedMultiGPUCount, len(gpus), "%s: expected %d GPUs, got %d: %v",
@@ -105,22 +105,22 @@ func TestMultiGPUDeviceModelConsistency(t *testing.T) {
 	t.Parallel()
 	results, err := queryCache.Get(context.Background(), "DCGM_FI_DEV_GPU_UTIL")
 	require.NoError(t, err, "querying DCGM_FI_DEV_GPU_UTIL")
-	multiGPU := filterByHostType(results, multiGpuInstanceType)
-	require.True(t, len(multiGPU) > 0, "No results from %s node", multiGpuInstanceType)
+	multiGPU := filterByHostType(results, multiGpuNodePool)
+	require.True(t, len(multiGPU) > 0, "No results from %s node", multiGpuNodePool)
 
 	models := uniqueDatapointValues(multiGPU, "modelName")
-	require.Equal(t, 1, len(models), "Expected 1 GPU model on %s, got %d: %v", multiGpuInstanceType, len(models), models)
+	require.Equal(t, 1, len(models), "Expected 1 GPU model on %s, got %d: %v", multiGpuNodePool, len(models), models)
 }
 
 func TestMultiGPUDriverVersionConsistency(t *testing.T) {
 	t.Parallel()
 	results, err := queryCache.Get(context.Background(), "DCGM_FI_DEV_GPU_UTIL")
 	require.NoError(t, err, "querying DCGM_FI_DEV_GPU_UTIL")
-	multiGPU := filterByHostType(results, multiGpuInstanceType)
-	require.True(t, len(multiGPU) > 0, "No results from %s node", multiGpuInstanceType)
+	multiGPU := filterByHostType(results, multiGpuNodePool)
+	require.True(t, len(multiGPU) > 0, "No results from %s node", multiGpuNodePool)
 
 	versions := uniqueDatapointValues(multiGPU, "DCGM_FI_DRIVER_VERSION")
-	require.Equal(t, 1, len(versions), "Expected 1 driver version on %s, got %d: %v", multiGpuInstanceType, len(versions), versions)
+	require.Equal(t, 1, len(versions), "Expected 1 driver version on %s, got %d: %v", multiGpuNodePool, len(versions), versions)
 }
 
 // TestMultiGPUCorrelatedCount validates that exactly 1 GPU on the multi-GPU
@@ -129,8 +129,8 @@ func TestMultiGPUCorrelatedCount(t *testing.T) {
 	t.Parallel()
 	results, err := queryCache.Get(context.Background(), "DCGM_FI_DEV_GPU_UTIL")
 	require.NoError(t, err, "querying DCGM_FI_DEV_GPU_UTIL")
-	multi := filterByHostType(results, multiGpuInstanceType)
-	require.True(t, len(multi) > 0, "No results from %s node", multiGpuInstanceType)
+	multi := filterByHostType(results, multiGpuNodePool)
+	require.True(t, len(multi) > 0, "No results from %s node", multiGpuNodePool)
 
 	var correlated, uncorrelated int
 	for _, r := range multi {
@@ -150,7 +150,7 @@ func TestMultiGPUCorrelatedPodLabels(t *testing.T) {
 	t.Parallel()
 	results, err := queryCache.Get(context.Background(), "DCGM_FI_DEV_GPU_UTIL")
 	require.NoError(t, err, "querying DCGM_FI_DEV_GPU_UTIL")
-	multi := filterByHostType(results, multiGpuInstanceType)
+	multi := filterByHostType(results, multiGpuNodePool)
 
 	for _, r := range multi {
 		if strings.HasPrefix(r.Labels.Resource["k8s.pod.name"], "multi-gpu-burn") {
@@ -164,7 +164,7 @@ func TestMultiGPUCorrelatedPodLabels(t *testing.T) {
 	t.Fatal("No DCGM_FI_DEV_GPU_UTIL result correlated to multi-gpu-burn pod")
 }
 
-// TestMultiGPUHostType validates the n1-standard-4 node reports host.type=n1-standard-4
+// TestMultiGPUHostType validates the gpu-multi node reports the expected node-pool label
 // and a valid GCE numeric instance ID.
 func TestMultiGPUHostType(t *testing.T) {
 	t.Parallel()
@@ -172,10 +172,10 @@ func TestMultiGPUHostType(t *testing.T) {
 	require.NoError(t, err, "querying DCGM_FI_DEV_GPU_UTIL")
 	require.NotEmpty(t, results, "DCGM_FI_DEV_GPU_UTIL not available")
 
-	multi := filterByHostType(results, multiGpuInstanceType)
-	require.NotEmpty(t, multi, "No DCGM results from %s node", multiGpuInstanceType)
+	multi := filterByHostType(results, multiGpuNodePool)
+	require.NotEmpty(t, multi, "No DCGM results from %s node", multiGpuNodePool)
 	for _, r := range multi {
-		require.Equal(t, multiGpuInstanceType, r.Labels.Resource[hostTypeAttr],
+		require.Equal(t, multiGpuNodePool, r.Labels.Resource[hostTypeAttr],
 			"multi-GPU node host.type")
 		hostID := r.Labels.Resource["host.id"]
 		require.Regexp(t, `^[0-9]+$`, hostID,

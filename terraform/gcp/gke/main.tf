@@ -719,13 +719,6 @@ resource "google_container_node_pool" "gpu_multi" {
         # ("0/2 nodes are available: 1 Insufficient nvidia.com/gpu"). EKS's own node groups set this
         # unconditionally for the same reason.
         "nvidia.com/gpu.present" = "true"
-        # GKE's own `gcp` resourcedetection detector does not actually populate the host.type
-        # resource attribute, even with it explicitly enabled in the collector config -- confirmed
-        # empirically: a real CloudWatch metric for this cluster had no host.type attribute at all.
-        # Node labels do promote correctly (k8s.node.label.* already works, e.g. node-color below),
-        # so the Go tests read the machine type from this label instead of host.type -- see
-        # util/otelmetrics.WithHostTypeAttribute's own comment.
-        "ci-test.example.com/host-type" = var.gke_gpu_machine_type
       },
       (local.is_gpu || local.is_gpu_dra) ? { "ci-test.example.com/node-color" = "green" } : {},
     )
@@ -758,8 +751,6 @@ resource "google_container_node_pool" "gpu_single" {
       "ci-test.example.com/node-color"          = "green"
       "gke-no-default-nvidia-gpu-device-plugin" = "true"
       "nvidia.com/gpu.present"                  = "true"
-      # See gpu_multi's own comment on ci-test.example.com/host-type for why this exists.
-      "ci-test.example.com/host-type" = var.gke_gpu_single_machine_type
     }
   }
 }
@@ -1268,8 +1259,6 @@ resource "google_container_node_pool" "gpu_managed" {
     # which is the opposite of what this suite wants.
     labels = {
       "ci-test.example.com/node-color" = "green"
-      # See gpu_multi's own comment on ci-test.example.com/host-type for why this exists.
-      "ci-test.example.com/host-type" = var.gke_gpu_single_machine_type
     }
   }
 }

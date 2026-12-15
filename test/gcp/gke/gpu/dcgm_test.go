@@ -87,7 +87,7 @@ func TestDCGMNamespace(t *testing.T) {
 }
 
 // TestDCGMMultiNodeCoverage validates that DCGM_FI_DEV_GPU_UTIL is reported
-// from at least 2 GPU nodes (n1-standard-2 + n1-standard-4).
+// from at least 2 GPU nodes (gpu-single + gpu-multi).
 func TestDCGMMultiNodeCoverage(t *testing.T) {
 	t.Parallel()
 	results, err := queryCache.Get(context.Background(), "DCGM_FI_DEV_GPU_UTIL")
@@ -105,7 +105,7 @@ func TestDCGMMultiNodeCoverage(t *testing.T) {
 }
 
 // TestDCGMActiveNodeNonzero validates that at least one GPU node has
-// non-zero utilization (multi-gpu-burn should be running on n1-standard-4).
+// non-zero utilization (multi-gpu-burn should be running on gpu-multi).
 func TestDCGMActiveNodeNonzero(t *testing.T) {
 	t.Parallel()
 	results, err := queryCache.Get(context.Background(), "DCGM_FI_DEV_GPU_UTIL")
@@ -211,7 +211,7 @@ func TestDCGMExpectedLabels(t *testing.T) {
 
 // TestDCGMGpuburnContainerName validates that multi-gpu-burn pod results have
 // k8s.container.name=gpu-burn for all DCGM metrics.
-// In this ephemeral cluster, multi-gpu-burn on n1-standard-4 is the active workload.
+// In this ephemeral cluster, multi-gpu-burn on gpu-multi is the active workload.
 func TestDCGMGpuburnContainerName(t *testing.T) {
 	t.Parallel()
 	for _, metricName := range dcgmMetricNamesList {
@@ -238,7 +238,7 @@ func TestDCGMGpuburnContainerName(t *testing.T) {
 }
 
 // TestDCGMIdleNodeNoContainerName validates that uncorrelated DCGM results
-// (from idle n1-standard-2) do NOT have k8s.container.name.
+// (from idle gpu-single) do NOT have k8s.container.name.
 func TestDCGMIdleNodeNoContainerName(t *testing.T) {
 	t.Parallel()
 	for _, metricName := range dcgmMetricNamesList {
@@ -248,8 +248,8 @@ func TestDCGMIdleNodeNoContainerName(t *testing.T) {
 			results, err := queryCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available (no GPU nodes?)", metricName)
-			idle := filterByHostType(results, "n1-standard-2")
-			require.NotEmpty(t, idle, "No %s results from idle n1-standard-2 node", metricName)
+			idle := filterByHostType(results, "gpu-single")
+			require.NotEmpty(t, idle, "No %s results from idle gpu-single node", metricName)
 			for _, r := range idle {
 				_, has := r.Labels.Resource["k8s.container.name"]
 				require.False(t, has,
@@ -289,7 +289,7 @@ func TestDCGMGpuburnWorkloadLabels(t *testing.T) {
 }
 
 // TestDCGMIdleNodeNoWorkloadLabels validates that DCGM results from the idle
-// n1-standard-2 node do NOT have k8s.workload.name.
+// gpu-single node do NOT have k8s.workload.name.
 func TestDCGMIdleNodeNoWorkloadLabels(t *testing.T) {
 	t.Parallel()
 	for _, metricName := range dcgmMetricNamesList {
@@ -299,8 +299,8 @@ func TestDCGMIdleNodeNoWorkloadLabels(t *testing.T) {
 			results, err := queryCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available (no GPU nodes?)", metricName)
-			idle := filterByHostType(results, "n1-standard-2")
-			require.NotEmpty(t, idle, "No results from idle n1-standard-2 node for %s", metricName)
+			idle := filterByHostType(results, "gpu-single")
+			require.NotEmpty(t, idle, "No results from idle gpu-single node for %s", metricName)
 			for _, r := range idle {
 				_, hasName := r.Labels.Resource["k8s.workload.name"]
 				require.False(t, hasName,
@@ -389,7 +389,7 @@ func TestDCGMHasRawPromotedKeys(t *testing.T) {
 }
 
 // TestDCGMIdleNodeNoPodColor validates that DCGM results from the idle
-// n1-standard-2 node do NOT have the pod color label.
+// gpu-single node do NOT have the pod color label.
 func TestDCGMIdleNodeNoPodColor(t *testing.T) {
 	t.Parallel()
 	for _, metricName := range dcgmMetricNamesList {
@@ -399,8 +399,8 @@ func TestDCGMIdleNodeNoPodColor(t *testing.T) {
 			results, err := queryCache.Get(context.Background(), metricName)
 			require.NoError(t, err, "querying %s", metricName)
 			require.NotEmpty(t, results, "%s not available (no GPU nodes?)", metricName)
-			idle := filterByHostType(results, "n1-standard-2")
-			require.NotEmpty(t, idle, "No results from idle n1-standard-2 node for %s", metricName)
+			idle := filterByHostType(results, "gpu-single")
+			require.NotEmpty(t, idle, "No results from idle gpu-single node for %s", metricName)
 			for _, r := range idle {
 				_, has := r.Labels.Resource[podColorLabel]
 				require.False(t, has,
@@ -415,18 +415,18 @@ func TestDCGMIdleNodeNoPodColor(t *testing.T) {
 func TestDCGMNodeGroupCoverage(t *testing.T) {
 	t.Parallel()
 	escaped := otelmetrics.EscapePromQLValue(cfg.ClusterName)
-	for _, ng := range gpuInstanceTypes {
+	for _, ng := range gpuNodePools {
 		ng := ng
-		t.Run(ng.Description+"/"+ng.InstanceType, func(t *testing.T) {
+		t.Run(ng.Description+"/"+ng.NodePool, func(t *testing.T) {
 			t.Parallel()
 			promql := fmt.Sprintf(
 				`DCGM_FI_DEV_GPU_UTIL{"@resource.k8s.cluster.name"="%s","@resource.%s"="%s"}`,
-				escaped, hostTypeAttr, ng.InstanceType)
+				escaped, hostTypeAttr, ng.NodePool)
 			results, err := client.Query(context.Background(), promql)
 			require.NoError(t, err, "querying DCGM_FI_DEV_GPU_UTIL on %s", ng.Description)
 			require.True(t, len(results) > 0,
 				"DCGM missing from %s nodes (%s) — dcgm-exporter not running?",
-				ng.Description, ng.InstanceType)
+				ng.Description, ng.NodePool)
 		})
 	}
 }

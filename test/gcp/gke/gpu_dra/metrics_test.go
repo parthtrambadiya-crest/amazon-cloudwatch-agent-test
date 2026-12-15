@@ -7,15 +7,17 @@ package gpu_dra
 
 import "github.com/aws/amazon-cloudwatch-agent-test/util/otelmetrics"
 
-// The DRA cluster has a single multi-GPU node (n1-standard-4, 2 GPUs).
-var clusterHostTypes = []string{multiGpuInstanceType}
+// The DRA cluster has a single multi-GPU node (gpu-multi, 2 GPUs).
+var clusterHostTypes = []string{multiGpuNodePool}
 
 // hostTypeAttr is used instead of the semconv host.type resource attribute: GKE's own `gcp`
 // resourcedetection detector does not actually populate host.type, even with it explicitly enabled
 // in the collector config (confirmed empirically -- a real CloudWatch metric for this cluster had
-// no host.type attribute at all). The terraform sets this node label directly on the GPU node pool
-// instead, and it promotes correctly like any other custom node label.
-const hostTypeAttr = "k8s.node.label.ci-test.example.com/host-type"
+// no host.type attribute at all). cloud.google.com/gke-nodepool is set automatically by GKE itself
+// on every node (confirmed reliably populated, unlike a custom label we'd have to maintain
+// ourselves), so node pool name is what actually distinguishes nodes here, not a GCE machine-type
+// string.
+const hostTypeAttr = "k8s.node.label.cloud.google.com/gke-nodepool"
 
 // DCGM metric definitions (same source names as the device-plugin gpu package).
 var dcgmMetrics = []otelmetrics.MetricDefinition{

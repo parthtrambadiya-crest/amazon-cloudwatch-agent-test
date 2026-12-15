@@ -45,8 +45,8 @@ func TestGPUManagedDeviceCount(t *testing.T) {
 	require.NoError(t, err, "querying DCGM_FI_DEV_GPU_UTIL")
 	require.NotEmpty(t, results, "DCGM_FI_DEV_GPU_UTIL not available")
 
-	single := filterByHostType(results, singleGpuInstanceType)
-	require.True(t, len(single) > 0, "No DCGM_FI_DEV_GPU_UTIL results from %s node", singleGpuInstanceType)
+	single := filterByHostType(results, singleGpuNodePool)
+	require.True(t, len(single) > 0, "No DCGM_FI_DEV_GPU_UTIL results from %s node", singleGpuNodePool)
 
 	gpus := make(map[string]struct{})
 	for _, r := range single {
@@ -54,7 +54,7 @@ func TestGPUManagedDeviceCount(t *testing.T) {
 			gpus[g] = struct{}{}
 		}
 	}
-	require.Equal(t, 1, len(gpus), "Expected 1 GPU on %s, got %d: %v", singleGpuInstanceType, len(gpus), gpus)
+	require.Equal(t, 1, len(gpus), "Expected 1 GPU on %s, got %d: %v", singleGpuNodePool, len(gpus), gpus)
 }
 
 // TestDCGMPodName validates that at least some DCGM results have pod name.

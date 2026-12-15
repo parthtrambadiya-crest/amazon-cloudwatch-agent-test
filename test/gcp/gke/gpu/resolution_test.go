@@ -35,11 +35,11 @@ func TestDCGMResolution(t *testing.T) {
 	escaped := otelmetrics.EscapePromQLValue(cfg.ClusterName)
 	promql := fmt.Sprintf(
 		`DCGM_FI_DEV_GPU_UTIL{"@resource.k8s.cluster.name"="%s","@resource.%s"="%s"}`,
-		escaped, hostTypeAttr, multiGpuInstanceType)
+		escaped, hostTypeAttr, multiGpuNodePool)
 
 	results, err := client.QueryRange(context.Background(), promql, start, end, step)
 	require.NoError(t, err, "range querying DCGM_FI_DEV_GPU_UTIL")
-	require.True(t, len(results) > 0, "No DCGM_FI_DEV_GPU_UTIL range results from %s", multiGpuInstanceType)
+	require.True(t, len(results) > 0, "No DCGM_FI_DEV_GPU_UTIL range results from %s", multiGpuNodePool)
 
 	// Pick the series with the most samples (best coverage).
 	var bestSeries *otelmetrics.RangeResult
