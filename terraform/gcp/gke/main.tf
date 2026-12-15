@@ -1140,6 +1140,17 @@ resource "null_resource" "agent_diagnostics" {
     command = <<-EOT
       ${local.kubectl} get pods -o wide || true
       ${local.kubectl} logs daemonset/cloudwatch-agent --tail=200 --prefix || true
+      %{if local.gpu_suite~}
+      echo "--- dcgm-exporter pods ---"
+      ${local.kubectl} get pods -l k8s-app=dcgm-exporter -o wide || true
+      for p in $(${local.kubectl} get pods -l k8s-app=dcgm-exporter -o name); do
+        echo "-- describe $p --"
+        ${local.kubectl} describe "$p" || true
+        echo "-- logs $p --"
+        ${local.kubectl} logs "$p" --all-containers --tail=200 --previous || true
+        ${local.kubectl} logs "$p" --all-containers --tail=200 || true
+      done
+      %{endif~}
     EOT
   }
 
