@@ -11,12 +11,12 @@ import (
 	"github.com/aws/amazon-cloudwatch-agent-test/util/otelmetrics"
 )
 
-// filterByHostType returns only results whose resource `host.type` matches the
-// given instance type.
+// filterByHostType returns only results whose resource hostTypeAttr matches the
+// given instance type (see hostTypeAttr's own comment for why this isn't host.type).
 func filterByHostType(results []otelmetrics.MetricResult, instanceType string) []otelmetrics.MetricResult {
 	var out []otelmetrics.MetricResult
 	for _, r := range results {
-		if r.Labels.Resource["host.type"] == instanceType {
+		if r.Labels.Resource[hostTypeAttr] == instanceType {
 			out = append(out, r)
 		}
 	}

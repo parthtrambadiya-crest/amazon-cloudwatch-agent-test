@@ -1,0 +1,47 @@
+//go:build integration
+
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: MIT
+
+package gpu_managed
+
+import "github.com/aws/amazon-cloudwatch-agent-test/util/otelmetrics"
+
+// singleGpuInstanceType is the GCE machine type of this suite's one GPU node.
+const singleGpuInstanceType = "n1-standard-2"
+
+// The gpu_managed cluster has a single GPU node -- no idle/active split like the gpu package.
+var clusterHostTypes = []string{singleGpuInstanceType}
+
+// DCGM metric definitions (same source names as the device-plugin gpu package).
+var dcgmMetrics = []otelmetrics.MetricDefinition{
+	{Name: "DCGM_FI_DEV_GPU_UTIL", MetricType: "gauge", Scope: otelmetrics.ScopePod, Unit: "%"},
+	{Name: "DCGM_FI_DEV_MEM_COPY_UTIL", MetricType: "gauge", Scope: otelmetrics.ScopePod, Unit: "%"},
+	{Name: "DCGM_FI_DEV_FB_USED", MetricType: "gauge", Scope: otelmetrics.ScopePod, Unit: "MiBy"},
+	{Name: "DCGM_FI_DEV_GPU_TEMP", MetricType: "gauge", Scope: otelmetrics.ScopePod, Unit: "Cel"},
+	{Name: "DCGM_FI_DEV_POWER_USAGE", MetricType: "gauge", Scope: otelmetrics.ScopePod, Unit: "W"},
+	{Name: "DCGM_FI_DEV_FB_FREE", MetricType: "gauge", Scope: otelmetrics.ScopePod, Unit: "MiBy"},
+}
+
+func metricNames(defs []otelmetrics.MetricDefinition) []string {
+	names := make([]string, len(defs))
+	for i, d := range defs {
+		names[i] = d.Name
+	}
+	return names
+}
+
+var dcgmMetricNamesList = metricNames(dcgmMetrics)
+
+// Custom pod label constant.
+const podColorLabel = "k8s.pod.label.ci-test.example.com/pod-color"
+
+// hostTypeAttr is used instead of the semconv host.type resource attribute: GKE's own `gcp`
+// resourcedetection detector does not actually populate host.type, even with it explicitly enabled
+// in the collector config (confirmed empirically -- a real CloudWatch metric for this cluster had
+// no host.type attribute at all). The terraform sets this node label directly on the GPU node pool
+// instead, and it promotes correctly like any other custom node label.
+const hostTypeAttr = "k8s.node.label.ci-test.example.com/host-type"
+
+// burnPodPrefix is the Deployment that claims this suite's one GPU via GKE's own device plugin.
+const burnPodPrefix = "gpu-burn-managed"

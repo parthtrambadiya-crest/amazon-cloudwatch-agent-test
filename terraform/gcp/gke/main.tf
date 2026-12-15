@@ -210,14 +210,18 @@ locals {
   #   test_dir = ./test/gcp/gke/gpu_filters otelFilters on a multi-GPU node, DCGM metrics
   #   test_dir = ./test/gcp/gke/gpu         DCGM metrics on an idle single-GPU node and a busy multi-GPU node
   #   test_dir = ./test/gcp/gke/gpu_dra     DCGM metrics with GPUs allocated via Dynamic Resource Allocation
+  #   test_dir = ./test/gcp/gke/gpu_managed DCGM metrics via GKE's own auto-managed driver + device plugin
   is_standard    = var.test_dir == "./test/gcp/gke/standard"
   is_gpu_filters = var.test_dir == "./test/gcp/gke/gpu_filters"
   is_gpu         = var.test_dir == "./test/gcp/gke/gpu"
   is_gpu_dra     = var.test_dir == "./test/gcp/gke/gpu_dra"
+  is_gpu_managed = var.test_dir == "./test/gcp/gke/gpu_managed"
 
-  # All three GPU suites need the multi-GPU node pool. Only gpu_filters and gpu additionally need the
-  # device plugin -- gpu_dra replaces it with the DRA driver, a different chart entirely
-  # (helm_release.nvidia_dra_driver).
+  # All three self-managed-driver GPU suites need the multi-GPU node pool. Only gpu_filters and gpu
+  # additionally need the device plugin -- gpu_dra replaces it with the DRA driver, a different chart
+  # entirely (helm_release.nvidia_dra_driver). gpu_managed is deliberately NOT part of this group: it
+  # uses GKE's own auto-managed driver/device-plugin/dcgm-exporter instead of any of our own
+  # self-installed machinery, on its own separate node pool (google_container_node_pool.gpu_managed).
   gpu_suite           = local.is_gpu_filters || local.is_gpu || local.is_gpu_dra
   needs_device_plugin = local.is_gpu_filters || local.is_gpu
 
@@ -298,6 +302,11 @@ locals {
       local.gpu_operator_image_tag_override,
       local.gpu_dcgm_driver_override,
     )
+    # No operator-tag/dcgm-driver-root overrides here: those exist only to work around our own
+    # self-managed driver install, which gpu_managed doesn't use at all.
+    "./test/gcp/gke/gpu_managed" = {
+      "otelContainerInsights.enabled" = "true"
+    }
   }
 
   # Final chart values, in increasing priority: common values, then the suite's values, then
@@ -426,7 +435,7 @@ resource "null_resource" "restart_pods" {
 #####################################################################
 # See otlp_load_generator.sh for what the payloads carry and why.
 resource "kubernetes_job_v1" "otlp_load" {
-  count = (local.is_standard || local.gpu_suite) ? 0 : 1
+  count = (local.is_standard || local.gpu_suite || local.is_gpu_managed) ? 0 : 1
   metadata {
     name      = "otlp-load-generator"
     namespace = kubernetes_namespace.cwagent.metadata[0].name
@@ -698,6 +707,13 @@ resource "google_container_node_pool" "gpu_multi" {
         # ("0/2 nodes are available: 1 Insufficient nvidia.com/gpu"). EKS's own node groups set this
         # unconditionally for the same reason.
         "nvidia.com/gpu.present" = "true"
+        # GKE's own `gcp` resourcedetection detector does not actually populate the host.type
+        # resource attribute, even with it explicitly enabled in the collector config -- confirmed
+        # empirically: a real CloudWatch metric for this cluster had no host.type attribute at all.
+        # Node labels do promote correctly (k8s.node.label.* already works, e.g. node-color below),
+        # so the Go tests read the machine type from this label instead of host.type -- see
+        # util/otelmetrics.WithHostTypeAttribute's own comment.
+        "ci-test.example.com/host-type" = var.gke_gpu_machine_type
       },
       (local.is_gpu || local.is_gpu_dra) ? { "ci-test.example.com/node-color" = "green" } : {},
     )
@@ -730,6 +746,8 @@ resource "google_container_node_pool" "gpu_single" {
       "ci-test.example.com/node-color"          = "green"
       "gke-no-default-nvidia-gpu-device-plugin" = "true"
       "nvidia.com/gpu.present"                  = "true"
+      # See gpu_multi's own comment on ci-test.example.com/host-type for why this exists.
+      "ci-test.example.com/host-type" = var.gke_gpu_single_machine_type
     }
   }
 }
@@ -1206,6 +1224,136 @@ resource "null_resource" "gpu_dra_workload_ready" {
 }
 
 #####################################################################
+# gpu_managed: GKE's own auto-managed driver path (gpu-driver-version=default), as opposed to the
+# three suites above, which all self-install the driver via cos-gpu-installer and run our own
+# chart's device-plugin/dcgm-exporter. This suite deliberately uses none of that -- GKE's own
+# bundled device plugin and managed dcgm-exporter (namespace gke-managed-system) do the whole job,
+# and the chart's existing prometheus/cw_k8s_ci_v0_dcgm_gke_managed scrape receiver (gated only on
+# k8sMode: GKE, not suite-specific) already knows how to reach it.
+#####################################################################
+resource "google_container_node_pool" "gpu_managed" {
+  count      = local.is_gpu_managed ? 1 : 0
+  name       = "gpu-managed"
+  cluster    = google_container_cluster.cwagent.name
+  location   = google_container_cluster.cwagent.location
+  node_count = 1
+
+  node_config {
+    machine_type = var.gke_gpu_single_machine_type
+    disk_size_gb = 100
+    oauth_scopes = ["https://www.googleapis.com/auth/cloud-platform"]
+
+    guest_accelerator {
+      type  = var.gke_gpu_accelerator_type
+      count = 1
+      gpu_driver_installation_config {
+        gpu_driver_version = "DEFAULT"
+      }
+    }
+
+    # No gke-no-default-nvidia-gpu-device-plugin / nvidia.com/gpu.present labels here -- those exist
+    # only to opt into our own chart's device-plugin/dcgm-exporter instead of GKE's bundled ones,
+    # which is the opposite of what this suite wants.
+    labels = {
+      "ci-test.example.com/node-color" = "green"
+      # See gpu_multi's own comment on ci-test.example.com/host-type for why this exists.
+      "ci-test.example.com/host-type" = var.gke_gpu_single_machine_type
+    }
+  }
+}
+
+resource "null_resource" "gpu_burn_managed" {
+  count      = local.is_gpu_managed ? 1 : 0
+  depends_on = [google_container_node_pool.gpu_managed, null_resource.restart_pods]
+  provisioner "local-exec" {
+    command = <<-EOT
+      cat <<'EOF' | kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' apply -f -
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: gpu-burn-managed
+        namespace: default
+      spec:
+        replicas: 1
+        selector:
+          matchLabels:
+            app: gpu-burn-managed
+        template:
+          metadata:
+            labels:
+              app: gpu-burn-managed
+              ci-test.example.com/pod-color: magenta
+          spec:
+            tolerations:
+            - key: nvidia.com/gpu
+              operator: Exists
+              effect: NoSchedule
+            nodeSelector:
+              cloud.google.com/gke-nodepool: gpu-managed
+            containers:
+            - name: gpu-burn
+              image: chrstnhntschl/gpu_burn:latest
+              args: ["3600"]
+              resources:
+                limits:
+                  nvidia.com/gpu: "1"
+      EOF
+      kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default rollout status deployment/gpu-burn-managed --timeout=10m || {
+        echo "--- node allocatable ---"
+        kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' get nodes -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.allocatable.nvidia\.com/gpu}{"\n"}{end}'
+        echo "--- gpu-burn-managed pod events ---"
+        kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default describe pods -l app=gpu-burn-managed
+        echo "--- gpu-burn-managed container logs ---"
+        kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default logs -l app=gpu-burn-managed --all-containers --tail=200 || true
+        echo "--- kube-system nvidia-related pods ---"
+        kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system get pods -o wide | grep -i nvidia || true
+        echo "--- gke-managed-system pods ---"
+        kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n gke-managed-system get pods -o wide || true
+        exit 1
+      }
+    EOT
+  }
+}
+
+resource "null_resource" "dcgm_exporter_gke_managed_ready" {
+  count      = local.is_gpu_managed ? 1 : 0
+  depends_on = [google_container_node_pool.gpu_managed]
+  provisioner "local-exec" {
+    command = <<-EOT
+      DS=""
+      for i in $(seq 1 60); do
+        DS=$(kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n gke-managed-system get daemonset -l app.kubernetes.io/name=gke-managed-dcgm-exporter -o name 2>/dev/null)
+        [ -n "$DS" ] && break
+        sleep 10
+      done
+      if [ -z "$DS" ]; then
+        echo "--- GKE managed dcgm-exporter DaemonSet never appeared ---"
+        kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n gke-managed-system get pods -o wide || true
+        exit 0
+      fi
+      kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n gke-managed-system rollout status "$DS" --timeout=15m || {
+        echo "--- GKE managed dcgm-exporter pods never reached Ready ---"
+        kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n gke-managed-system get pods -o wide || true
+        for p in $(kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n gke-managed-system get pods -l app.kubernetes.io/name=gke-managed-dcgm-exporter -o name); do
+          echo "-- describe $p --"
+          kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n gke-managed-system describe "$p" || true
+          echo "-- logs $p --"
+          kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n gke-managed-system logs "$p" --all-containers --tail=200 || true
+        done
+      }
+    EOT
+  }
+}
+
+resource "null_resource" "gpu_managed_workload_ready" {
+  count      = local.is_gpu_managed ? 1 : 0
+  depends_on = [null_resource.restart_pods, null_resource.gpu_burn_managed, null_resource.dcgm_exporter_gke_managed_ready]
+  provisioner "local-exec" {
+    command = "sleep 360"
+  }
+}
+
+#####################################################################
 # Diagnostics: surface agent pod state and logs in the job output so
 # delivery failures are debuggable after the cluster is destroyed.
 #####################################################################
@@ -1225,6 +1373,17 @@ resource "null_resource" "agent_diagnostics" {
         ${local.kubectl} logs "$p" --all-containers --tail=200 || true
       done
       %{endif~}
+      %{if local.is_gpu_managed~}
+      echo "--- GKE managed dcgm-exporter pods ---"
+      kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n gke-managed-system get pods -o wide || true
+      for p in $(kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n gke-managed-system get pods -l app.kubernetes.io/name=gke-managed-dcgm-exporter -o name); do
+        echo "-- describe $p --"
+        kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n gke-managed-system describe "$p" || true
+        echo "-- logs $p --"
+        kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n gke-managed-system logs "$p" --all-containers --tail=200 --previous || true
+        kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n gke-managed-system logs "$p" --all-containers --tail=200 || true
+      done
+      %{endif~}
     EOT
   }
 
@@ -1234,6 +1393,7 @@ resource "null_resource" "agent_diagnostics" {
     null_resource.gpu_filters_workload_ready,
     null_resource.gpu_workload_ready,
     null_resource.gpu_dra_workload_ready,
+    null_resource.gpu_managed_workload_ready,
   ]
 }
 
@@ -1272,6 +1432,7 @@ resource "null_resource" "integration_test" {
     null_resource.gpu_filters_workload_ready,
     null_resource.gpu_workload_ready,
     null_resource.gpu_dra_workload_ready,
+    null_resource.gpu_managed_workload_ready,
     null_resource.agent_diagnostics,
   ]
 }

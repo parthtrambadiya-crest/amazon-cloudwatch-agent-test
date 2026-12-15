@@ -175,7 +175,7 @@ func TestMultiGPUHostType(t *testing.T) {
 	multi := filterByHostType(results, multiGpuInstanceType)
 	require.NotEmpty(t, multi, "No DCGM results from %s node", multiGpuInstanceType)
 	for _, r := range multi {
-		require.Equal(t, multiGpuInstanceType, r.Labels.Resource["host.type"],
+		require.Equal(t, multiGpuInstanceType, r.Labels.Resource[hostTypeAttr],
 			"multi-GPU node host.type")
 		hostID := r.Labels.Resource["host.id"]
 		require.Regexp(t, `^[0-9]+$`, hostID,

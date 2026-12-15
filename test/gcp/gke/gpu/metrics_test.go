@@ -76,6 +76,13 @@ func metricNames(defs []otelmetrics.MetricDefinition) []string {
 // Custom pod label constant.
 const podColorLabel = "k8s.pod.label.ci-test.example.com/pod-color"
 
+// hostTypeAttr is used instead of the semconv host.type resource attribute: GKE's own `gcp`
+// resourcedetection detector does not actually populate host.type, even with it explicitly enabled
+// in the collector config (confirmed empirically -- a real CloudWatch metric for this cluster had
+// no host.type attribute at all). The terraform sets this node label directly on every GPU node
+// pool instead, and it promotes correctly like any other custom node label.
+const hostTypeAttr = "k8s.node.label.ci-test.example.com/host-type"
+
 // gpuInstanceTypes lists GCE machine types with NVIDIA GPUs in this cluster.
 var gpuInstanceTypes = []struct {
 	InstanceType string

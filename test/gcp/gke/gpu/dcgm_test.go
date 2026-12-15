@@ -420,8 +420,8 @@ func TestDCGMNodeGroupCoverage(t *testing.T) {
 		t.Run(ng.Description+"/"+ng.InstanceType, func(t *testing.T) {
 			t.Parallel()
 			promql := fmt.Sprintf(
-				`DCGM_FI_DEV_GPU_UTIL{"@resource.k8s.cluster.name"="%s","@resource.host.type"="%s"}`,
-				escaped, ng.InstanceType)
+				`DCGM_FI_DEV_GPU_UTIL{"@resource.k8s.cluster.name"="%s","@resource.%s"="%s"}`,
+				escaped, hostTypeAttr, ng.InstanceType)
 			results, err := client.Query(context.Background(), promql)
 			require.NoError(t, err, "querying DCGM_FI_DEV_GPU_UTIL on %s", ng.Description)
 			require.True(t, len(results) > 0,

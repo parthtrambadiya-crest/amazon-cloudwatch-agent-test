@@ -13,8 +13,8 @@ variable "test_dir" {
   type    = string
   default = "./test/gcp/gke"
   validation {
-    condition     = contains(["./test/gcp/gke", "./test/gcp/gke/standard", "./test/gcp/gke/gpu_filters", "./test/gcp/gke/gpu", "./test/gcp/gke/gpu_dra"], var.test_dir)
-    error_message = "test_dir must be \"./test/gcp/gke\", \"./test/gcp/gke/standard\", \"./test/gcp/gke/gpu_filters\", \"./test/gcp/gke/gpu\", or \"./test/gcp/gke/gpu_dra\"."
+    condition     = contains(["./test/gcp/gke", "./test/gcp/gke/standard", "./test/gcp/gke/gpu_filters", "./test/gcp/gke/gpu", "./test/gcp/gke/gpu_dra", "./test/gcp/gke/gpu_managed"], var.test_dir)
+    error_message = "test_dir must be \"./test/gcp/gke\", \"./test/gcp/gke/standard\", \"./test/gcp/gke/gpu_filters\", \"./test/gcp/gke/gpu\", \"./test/gcp/gke/gpu_dra\", or \"./test/gcp/gke/gpu_managed\"."
   }
 }
 

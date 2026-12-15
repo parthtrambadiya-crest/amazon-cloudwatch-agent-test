@@ -92,6 +92,7 @@ func TestMain(m *testing.M) {
 	queryCache = otelmetrics.NewQueryCache(client, cfg.ClusterName,
 		otelmetrics.WithHostTypes(clusterHostTypes),
 		otelmetrics.WithSourceRegistry(registry),
+		otelmetrics.WithHostTypeAttribute(hostTypeAttr),
 	)
 
 	os.Exit(m.Run())

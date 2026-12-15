@@ -34,8 +34,8 @@ func TestDCGMResolution(t *testing.T) {
 
 	escaped := otelmetrics.EscapePromQLValue(cfg.ClusterName)
 	promql := fmt.Sprintf(
-		`DCGM_FI_DEV_GPU_UTIL{"@resource.k8s.cluster.name"="%s","@resource.host.type"="%s"}`,
-		escaped, multiGpuInstanceType)
+		`DCGM_FI_DEV_GPU_UTIL{"@resource.k8s.cluster.name"="%s","@resource.%s"="%s"}`,
+		escaped, hostTypeAttr, multiGpuInstanceType)
 
 	results, err := client.QueryRange(context.Background(), promql, start, end, step)
 	require.NoError(t, err, "range querying DCGM_FI_DEV_GPU_UTIL")
