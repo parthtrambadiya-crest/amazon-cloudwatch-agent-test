@@ -247,6 +247,16 @@ locals {
   load_gen_service_name     = "gke-otlp-test-service"
   load_gen_duration_seconds = 180
 
+  # The chart's pinned operator version (manager.image.tag=3.8.1) mounts the DcgmExporter ConfigMap
+  # straight at /etc/dcgm-exporter, which the image tag's own dcgm-exporter binary (4.9.0+) also
+  # auto-loads a config.yaml from at startup -- the two collide and the container crashes with "read
+  # config file ... no such file or directory" (confirmed: run 49538031132, 2026-12-15, CrashLoopBackOff
+  # on both dcgm-exporter pods). Fixed in operator v3.9.0 (aws/amazon-cloudwatch-agent-operator#447,
+  # 2026-11-17), which mounts the ConfigMap in its own subdirectory instead. Scoped to the GPU suites
+  # only, to limit blast radius -- not yet confirmed this bump has no side effects on the suites
+  # (standard/filters/attr_limit) already passing with 3.8.1.
+  gpu_operator_image_tag_override = { "manager.image.tag" = "3.9.0" }
+
   # Chart values that differ per suite, keyed by test_dir, merged over the common values below.
   # Application Signals and container logs stay off for every suite: Application Signals has no GKE
   # support in the chart, and the chart's fluent-bit has no GKE web-identity wiring.
@@ -259,15 +269,18 @@ locals {
       "otelContainerInsights.enabled"      = "true"
       "otelContainerInsights.logs.enabled" = "true"
     }
-    "./test/gcp/gke/gpu_filters" = {
-      "otelContainerInsights.enabled" = "true"
-    }
-    "./test/gcp/gke/gpu" = {
-      "otelContainerInsights.enabled" = "true"
-    }
-    "./test/gcp/gke/gpu_dra" = {
-      "otelContainerInsights.enabled" = "true"
-    }
+    "./test/gcp/gke/gpu_filters" = merge(
+      { "otelContainerInsights.enabled" = "true" },
+      local.gpu_operator_image_tag_override,
+    )
+    "./test/gcp/gke/gpu" = merge(
+      { "otelContainerInsights.enabled" = "true" },
+      local.gpu_operator_image_tag_override,
+    )
+    "./test/gcp/gke/gpu_dra" = merge(
+      { "otelContainerInsights.enabled" = "true" },
+      local.gpu_operator_image_tag_override,
+    )
   }
 
   # Final chart values, in increasing priority: common values, then the suite's values, then
