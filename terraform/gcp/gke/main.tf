@@ -43,15 +43,6 @@ resource "google_container_cluster" "cwagent" {
     }
   }
 
-  # gpu_filters/gpu only: DCGM is a separate, explicitly-named monitoring component -- SYSTEM alone
-  # (the gcloud default baseline, node/pod health metrics) does not include it. Without this, GKE's own
-  # auto-managed driver mode (local.gke_driver_version's own comment) still installs the driver, but
-  # nothing populates the managed dcgm-exporter pods in gke-managed-system that the chart's own
-  # prometheus/cw_k8s_ci_v0_dcgm_gke_managed scrape job depends on.
-  monitoring_config {
-    enable_components = local.needs_device_plugin ? ["SYSTEM", "DCGM"] : ["SYSTEM"]
-  }
-
   node_config {
     machine_type = var.gke_node_machine_type
     disk_size_gb = 50
