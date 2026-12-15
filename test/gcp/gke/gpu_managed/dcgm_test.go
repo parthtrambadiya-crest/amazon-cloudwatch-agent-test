@@ -10,8 +10,10 @@ package gpu_managed
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -105,22 +107,32 @@ func TestDCGMNamespace(t *testing.T) {
 	}
 }
 
-// TestDCGMActiveNonzero validates the GPU shows non-zero utilization (the burn
-// pod should be running).
+// TestDCGMActiveNonzero validates the GPU shows non-zero utilization (the burn pod should be
+// running). Uses a range query over the last few minutes, not a single instant query: GPU_UTIL from
+// a looping burn kernel genuinely reads 0% at some instants between iterations, so a single sample
+// can land on zero with the workload still running.
 func TestDCGMActiveNonzero(t *testing.T) {
 	t.Parallel()
-	results, err := queryCache.Get(context.Background(), "DCGM_FI_DEV_GPU_UTIL")
-	require.NoError(t, err, "querying DCGM_FI_DEV_GPU_UTIL")
+	end := time.Now()
+	start := end.Add(-3 * time.Minute)
+
+	escaped := otelmetrics.EscapePromQLValue(cfg.ClusterName)
+	promql := fmt.Sprintf(`DCGM_FI_DEV_GPU_UTIL{"@resource.k8s.cluster.name"="%s"}`, escaped)
+
+	results, err := client.QueryRange(context.Background(), promql, start, end, 30*time.Second)
+	require.NoError(t, err, "range querying DCGM_FI_DEV_GPU_UTIL")
 	require.NotEmpty(t, results, "DCGM_FI_DEV_GPU_UTIL not available (no GPU nodes?)")
 
 	hasNonzero := false
-	for _, r := range results {
-		if r.Value > 0 {
-			hasNonzero = true
-			break
+	for _, series := range results {
+		for _, v := range series.Values {
+			if v > 0 {
+				hasNonzero = true
+				break
+			}
 		}
 	}
-	require.True(t, hasNonzero, "GPU utilization is zero — is %s running?", burnPodPrefix)
+	require.True(t, hasNonzero, "GPU utilization was zero over the last 3 minutes — is %s running?", burnPodPrefix)
 }
 
 // TestDCGMDeviceAttributes validates that all DCGM results have the expected

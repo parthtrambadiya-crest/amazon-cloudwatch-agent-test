@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -104,22 +105,32 @@ func TestDCGMMultiNodeCoverage(t *testing.T) {
 		"Expected DCGM metrics from at least 2 GPU nodes, got %d", len(nodes))
 }
 
-// TestDCGMActiveNodeNonzero validates that at least one GPU node has
-// non-zero utilization (multi-gpu-burn should be running on gpu-multi).
+// TestDCGMActiveNodeNonzero validates that at least one GPU node has non-zero utilization
+// (multi-gpu-burn should be running on gpu-multi). Uses a range query over the last few minutes,
+// not a single instant query: GPU_UTIL from a looping burn kernel genuinely reads 0% at some
+// instants between iterations, so a single sample can land on zero with the workload still running.
 func TestDCGMActiveNodeNonzero(t *testing.T) {
 	t.Parallel()
-	results, err := queryCache.Get(context.Background(), "DCGM_FI_DEV_GPU_UTIL")
-	require.NoError(t, err, "querying DCGM_FI_DEV_GPU_UTIL")
+	end := time.Now()
+	start := end.Add(-3 * time.Minute)
+
+	escaped := otelmetrics.EscapePromQLValue(cfg.ClusterName)
+	promql := fmt.Sprintf(`DCGM_FI_DEV_GPU_UTIL{"@resource.k8s.cluster.name"="%s"}`, escaped)
+
+	results, err := client.QueryRange(context.Background(), promql, start, end, 30*time.Second)
+	require.NoError(t, err, "range querying DCGM_FI_DEV_GPU_UTIL")
 	require.NotEmpty(t, results, "DCGM_FI_DEV_GPU_UTIL not available (no GPU nodes?)")
 
 	hasNonzero := false
-	for _, r := range results {
-		if r.Value > 0 {
-			hasNonzero = true
-			break
+	for _, series := range results {
+		for _, v := range series.Values {
+			if v > 0 {
+				hasNonzero = true
+				break
+			}
 		}
 	}
-	require.True(t, hasNonzero, "All GPU utilization values are zero — is multi-gpu-burn running?")
+	require.True(t, hasNonzero, "All GPU utilization values were zero over the last 3 minutes — is multi-gpu-burn running?")
 }
 
 // TestDCGMDeviceAttributes validates that all DCGM results have the expected
