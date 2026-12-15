@@ -221,17 +221,14 @@ locals {
   gpu_suite           = local.is_gpu_filters || local.is_gpu || local.is_gpu_dra
   needs_device_plugin = local.is_gpu_filters || local.is_gpu
 
-  # gpu_dra needs manual driver install (gpu-driver-version=disabled is a hard GKE/DRA requirement, no
-  # exceptions). gpu_filters/gpu don't need manual install for its own sake -- it only existed to keep
-  # the chart's own dcgm-exporter in the test path (see dcgmExporter.affinityGKE's own comment below) --
-  # and GKE's auto-managed driver installs into normal, standardly-visible system paths the same way
-  # EKS's AMI-baked driver and AKS's VM-provisioned driver do, sidestepping the COS driver-installer's
-  # own mount-propagation problem entirely (confirmed the hard way across runs 49371372089-49461650017,
-  # 2026-12-14/15: FailedMount/"not a directory"/"read-only file system" on every manual-install path we
-  # tried). gke-no-default-nvidia-gpu-device-plugin stays set regardless -- confirmed a separate,
-  # independent toggle from driver mode, so GKE's own device plugin still stays off and
-  # helm_release.nvidia_device_plugin still runs the show.
-  gke_driver_version = local.is_gpu_dra ? "INSTALLATION_DISABLED" : "DEFAULT"
+  # All three GPU suites use gpu-driver-version=disabled (a hard requirement for gpu_dra; kept uniform
+  # for gpu_filters/gpu too, since it's what the chart's own dcgm-exporter affinity needs -- see
+  # dcgmExporter.affinityGKE's own comment below) and self-install the driver via
+  # null_resource.nvidia_driver_installer, which runs GKE's own real driver-installation tool
+  # (cos-gpu-installer) directly rather than relying on GKE's bundled wrapper (which only runs that tool
+  # when gke-no-default-nvidia-gpu-device-plugin is unset -- confirmed GKE bundles driver-install and
+  # device-plugin into the same pod, so the label suppresses both together, not just the device plugin).
+  gke_driver_version = "INSTALLATION_DISABLED"
 
   # One gpu-burn pod per namespace, each with 1 of the GPU node's 2 GPUs -- both GPUs claimed, none
   # idle (EKS's original 4-GPU design left 2 GPUs genuinely idle as extra coverage; dropped along with
@@ -605,11 +602,11 @@ resource "google_container_node_pool" "gpu_multi" {
     disk_size_gb = 100
     oauth_scopes = ["https://www.googleapis.com/auth/cloud-platform"]
 
-    # local.gke_driver_version's own comment covers why this differs by suite. The chart's
+    # local.gke_driver_version's own comment covers why this is uniform across suites. The chart's
     # dcgm-exporter DaemonSet only schedules where cloud.google.com/gke-gpu-driver-version is absent
     # (dcgmExporter.affinityGKE in values.yaml) -- the label GKE sets only for its own auto-managed
-    # driver installations -- so gpu_filters/gpu (now DEFAULT) get GKE's own managed dcgm-exporter
-    # instead of the chart's; gpu_dra (still INSTALLATION_DISABLED) keeps the chart's own.
+    # driver installations -- so staying on INSTALLATION_DISABLED keeps the chart's own dcgm-exporter
+    # in the test path for every GPU suite.
     guest_accelerator {
       type  = var.gke_gpu_accelerator_type
       count = var.gke_gpu_accelerator_count
@@ -652,9 +649,8 @@ resource "google_container_node_pool" "gpu_single" {
       type  = var.gke_gpu_accelerator_type
       count = 1
       gpu_driver_installation_config {
-        # Never gpu_dra (gpu only has this node pool at all), so always GKE's auto-managed driver --
-        # see local.gke_driver_version's own comment.
-        gpu_driver_version = "DEFAULT"
+        # See local.gke_driver_version's own comment -- uniform across suites.
+        gpu_driver_version = local.gke_driver_version
       }
     }
 
@@ -666,30 +662,111 @@ resource "google_container_node_pool" "gpu_single" {
   }
 }
 
-# GKE's own COS driver-installer DaemonSet, published for exactly this manual/DISABLED case.
+# Runs GKE's real driver-installation tool, cos-gpu-installer, directly ourselves, bypassing GKE's own
+# bundled device-plugin pod that normally gates it on gke-no-default-nvidia-gpu-device-plugin being
+# unset. Confirmed the hard way in a live debug cluster: that bundled pod skips the install entirely
+# once the label is set (it suppresses driver-install and device-plugin together, not just the
+# device-plugin), and the older GoogleCloudPlatform/container-engine-accelerators installer this
+# replaced never reliably reached the host's real driver path. cos-gpu-installer, GKE's own tool
+# (image cos-nvidia-installer:fixed, pre-cached on every COS node), installs correctly when invoked
+# directly: confirmed real kernel modules loaded and libnvidia-ml.so landed at
+# /home/kubernetes/bin/nvidia/lib64 via the same bind-mount convention GKE's own bundle uses
+# (kubernetes-bin volume: host /home/kubernetes/bin at container path /usr/local).
 resource "null_resource" "nvidia_driver_installer" {
-  # gpu_dra only now -- gpu_filters/gpu moved to GKE's auto-managed driver (local.gke_driver_version's
-  # own comment), which needs no self-install step at all.
-  count      = local.is_gpu_dra ? 1 : 0
-  depends_on = [google_container_node_pool.gpu_multi, local_sensitive_file.kubeconfig]
+  count      = local.gpu_suite ? 1 : 0
+  depends_on = [google_container_node_pool.gpu_multi, google_container_node_pool.gpu_single, local_sensitive_file.kubeconfig]
   provisioner "local-exec" {
     command = <<-EOT
-      kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' apply -f https://raw.githubusercontent.com/GoogleCloudPlatform/container-engine-accelerators/master/nvidia-driver-installer/cos/daemonset-preloaded.yaml
+      cat <<'EOF' | kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' apply -f -
+      apiVersion: apps/v1
+      kind: DaemonSet
+      metadata:
+        name: nvidia-driver-installer
+        namespace: kube-system
+      spec:
+        selector:
+          matchLabels:
+            app: nvidia-driver-installer
+        template:
+          metadata:
+            labels:
+              app: nvidia-driver-installer
+          spec:
+            nodeSelector:
+              nvidia.com/gpu.present: "true"
+            tolerations:
+            - key: nvidia.com/gpu
+              operator: Exists
+              effect: NoSchedule
+            hostPID: true
+            containers:
+            - name: nvidia-driver-installer
+              image: cos-nvidia-installer:fixed
+              # readinessProbe below is what actually gates rollout status below on install completion
+              # (success or failure) -- without it, Kubernetes marks the container Ready as soon as the
+              # shell starts, not once /cos-gpu-installer finishes.
+              command: ["sh", "-c", "/cos-gpu-installer install; touch /tmp/install-done; sleep infinity"]
+              securityContext:
+                privileged: true
+              readinessProbe:
+                exec:
+                  command: ["test", "-f", "/tmp/install-done"]
+                periodSeconds: 5
+                failureThreshold: 120
+              env:
+              - name: NVIDIA_INSTALL_DIR_HOST
+                value: /home/kubernetes/bin/nvidia
+              - name: NVIDIA_INSTALL_DIR_CONTAINER
+                value: /usr/local/nvidia
+              - name: VULKAN_ICD_DIR_HOST
+                value: /home/kubernetes/bin/nvidia/vulkan/icd.d
+              - name: VULKAN_ICD_DIR_CONTAINER
+                value: /etc/vulkan/icd.d
+              - name: ROOT_MOUNT_DIR
+                value: /root
+              - name: COS_TOOLS_DIR_HOST
+                value: /var/lib/cos-tools
+              - name: COS_TOOLS_DIR_CONTAINER
+                value: /build/cos-tools
+              volumeMounts:
+              - name: dev
+                mountPath: /dev
+              - name: nvidia-config
+                mountPath: /etc/nvidia
+              - name: vulkan-icd-mount
+                mountPath: /etc/vulkan/icd.d
+              - name: root-mount
+                mountPath: /root
+              - name: kubernetes-bin
+                mountPath: /usr/local
+              - name: cos-tools
+                mountPath: /build/cos-tools
+            volumes:
+            - name: dev
+              hostPath:
+                path: /dev
+            - name: nvidia-config
+              hostPath:
+                path: /etc/nvidia
+                type: DirectoryOrCreate
+            - name: vulkan-icd-mount
+              hostPath:
+                path: /home/kubernetes/bin/nvidia/vulkan/icd.d
+                type: DirectoryOrCreate
+            - name: root-mount
+              hostPath:
+                path: /
+                type: Directory
+            - name: kubernetes-bin
+              hostPath:
+                path: /home/kubernetes/bin
+                type: Directory
+            - name: cos-tools
+              hostPath:
+                path: /var/lib/cos-tools
+                type: DirectoryOrCreate
+      EOF
       kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system rollout status daemonset/nvidia-driver-installer --timeout=10m
-      # /usr/local/nvidia rejected a hostPath mount elsewhere as "not a directory" despite the installer
-      # writing driver files through it (run 49371372089, 2026-12-14) -- almost certainly a symlink on
-      # this COS image, not a plain directory. Resolve its real target directly from the node's own
-      # filesystem (kubectl debug node, not kubectl exec: the driver-installer pod's only long-running
-      # container is a shell-less "pause" image -- confirmed broken the first way, run 49461639594,
-      # 2026-12-14) instead of guessing a third path blind.
-      NODE=$(kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' get nodes -o name | grep gpu-multi | sed 's#^node/##')
-      echo "--- $NODE: /usr/local/nvidia and /home/kubernetes/bin/nvidia layout ---"
-      kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default debug "node/$NODE" --image=busybox --attach=false -- chroot /host sh -c 'ls -la /usr/local/nvidia 2>&1; echo ---; readlink -f /usr/local/nvidia 2>&1; echo ---; ls -la /home/kubernetes/bin/nvidia 2>&1; echo ---; ls -la /home/kubernetes/bin/nvidia/lib64 2>&1' || true
-      sleep 5
-      DEBUG_POD=$(kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default get pods -o name | grep node-debugger | tail -1)
-      kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default wait --for=condition=Ready "$DEBUG_POD" --timeout=60s || true
-      kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default logs "$DEBUG_POD" || true
-      kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default delete "$DEBUG_POD" --wait=false || true
     EOT
   }
 }
@@ -711,13 +788,42 @@ resource "helm_release" "nvidia_device_plugin" {
     { name = "tolerations[0].key", value = "nvidia.com/gpu" },
     { name = "tolerations[0].operator", value = "Exists" },
     { name = "tolerations[0].effect", value = "NoSchedule" },
+    # Points the chart at the real path null_resource.nvidia_driver_installer's cos-gpu-installer
+    # writes to (confirmed in a live debug cluster -- see that resource's own comment).
+    { name = "nvidiaDriverRoot", value = "/home/kubernetes/bin/nvidia" },
+    # The chart's default container security context drops all capabilities and relies on the NVIDIA
+    # Container Toolkit + CDI to grant device access declaratively -- but cos-gpu-installer only
+    # installs the kernel driver and bare NVML userspace libs, not the full container toolkit, so CDI is
+    # unconfigured here. Without this, NVML fails with a generic "Unknown Error" even with the driver
+    # genuinely installed and /dev/nvidia* genuinely present (confirmed in the live debug cluster).
+    { name = "securityContext.privileged", value = "true" },
   ]
-  # No nvidiaDriverRoot override needed any more: gpu_filters/gpu moved to GKE's auto-managed driver
-  # (local.gke_driver_version's own comment), which installs into normal, standardly-visible system
-  # paths the chart's own default (nvidiaDriverRoot=/) already expects -- the self-managed COS
-  # driver-installer path that needed this override is gpu_dra-only now.
 
-  depends_on = [google_container_node_pool.gpu_multi, google_container_node_pool.gpu_single]
+  depends_on = [google_container_node_pool.gpu_multi, google_container_node_pool.gpu_single, null_resource.nvidia_driver_installer]
+}
+
+# The chart's device-plugin container has no values-based hook to add a custom volume (confirmed by
+# reading its DaemonSet template source directly: templates/daemonset-device-plugin.yml hardcodes its
+# volumes/volumeMounts lists with no extraVolumes equivalent), so the one remaining gap --
+# a raw /dev hostPath mount, needed for NVML to reach the newly-loaded kernel module's device nodes
+# (confirmed in the live debug cluster: without it, NVML fails with "Driver Not Loaded" even with the
+# driver genuinely installed) -- is patched onto the rendered DaemonSet directly instead of forking the
+# chart. Patching the running DaemonSet's pod template alone doesn't restart the already-running pod,
+# so the existing pod is deleted afterward to pick up the patched spec.
+resource "null_resource" "nvidia_device_plugin_dev_mount" {
+  count      = local.needs_device_plugin ? 1 : 0
+  depends_on = [helm_release.nvidia_device_plugin]
+  provisioner "local-exec" {
+    command = <<-EOT
+      DS=$(kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system get daemonset -l app.kubernetes.io/instance=nvidia-device-plugin,app.kubernetes.io/name=nvidia-device-plugin -o name)
+      kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system patch "$DS" --type=json -p='[
+        {"op": "add", "path": "/spec/template/spec/volumes/-", "value": {"name": "dev", "hostPath": {"path": "/dev"}}},
+        {"op": "add", "path": "/spec/template/spec/containers/0/volumeMounts/-", "value": {"name": "dev", "mountPath": "/dev"}}
+      ]'
+      kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system delete pod -l app.kubernetes.io/instance=nvidia-device-plugin,app.kubernetes.io/name=nvidia-device-plugin --wait=false
+      kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n kube-system rollout status "$DS" --timeout=5m
+    EOT
+  }
 }
 
 # gpu only: one Deployment on the multi-GPU node, holding 1 of its 2 GPUs. The other 1 stays unused,
@@ -725,7 +831,7 @@ resource "helm_release" "nvidia_device_plugin" {
 # idle-vs-active and host.type checks.
 resource "null_resource" "multi_gpu_burn" {
   count      = local.is_gpu ? 1 : 0
-  depends_on = [helm_release.nvidia_device_plugin]
+  depends_on = [null_resource.nvidia_device_plugin_dev_mount]
   provisioner "local-exec" {
     command = <<-EOT
       cat <<'EOF' | kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' apply -f -
@@ -797,7 +903,7 @@ resource "null_resource" "gpu_workload_ready" {
 
 resource "null_resource" "gpu_burn" {
   for_each   = toset(local.gpu_burn_namespaces)
-  depends_on = [helm_release.nvidia_device_plugin]
+  depends_on = [null_resource.nvidia_device_plugin_dev_mount]
   provisioner "local-exec" {
     command = <<-EOT
       cat <<'EOF' | kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' apply -f -
@@ -915,10 +1021,17 @@ resource "helm_release" "nvidia_dra_driver" {
     # daemonset-controller itself, 0 pods ever created (run 49371391594, 2026-12-14).
     { name = "kubeletPlugin.priorityClassName", value = "" },
     # Same fix, same reason as helm_release.nvidia_device_plugin's own nvidiaDriverRoot -- see that
-    # one's comment for how /usr/local/nvidia was confirmed as the real driver-installer path.
-    { name = "nvidiaDriverRoot", value = "/usr/local/nvidia" },
+    # one's comment. /usr/local/nvidia is only the container-side bind-mount path cos-gpu-installer
+    # itself sees; the real host path every consumer (device-plugin and this chart alike) needs to
+    # point at is /home/kubernetes/bin/nvidia.
+    { name = "nvidiaDriverRoot", value = "/home/kubernetes/bin/nvidia" },
   ]
 }
+
+# kubeletPlugin has the same underlying NVML dependency as helm_release.nvidia_device_plugin's
+# container, so it likely needs the same /dev mount + privileged securityContext fix -- not yet
+# confirmed against this chart's own DaemonSet template, which may expose these differently (or not at
+# all) from the community device-plugin chart. Re-check before relying on gpu_dra passing.
 
 resource "null_resource" "gpu_burn_dra" {
   count      = local.is_gpu_dra ? 1 : 0
