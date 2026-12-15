@@ -105,7 +105,7 @@ func TestGPUDRAAllMetricsPerDevice(t *testing.T) {
 
 // TestGPUDRAClaimedVsUnclaimedCorrelation is the DRA-path per-device correlation
 // guard. On a 2-GPU node, the burn pod claims exactly 1 GPU via DRA, so exactly 1
-// GPU correlates to that pod and the remaining 3 carry NO pod. This fails if DRA
+// GPU correlates to that pod and the remaining 1 carries NO pod. This fails if DRA
 // correlation collapses GPUs onto one pod, over-correlates unclaimed GPUs, or maps
 // a GPU to the wrong pod.
 func TestGPUDRAClaimedVsUnclaimedCorrelation(t *testing.T) {
