@@ -348,6 +348,35 @@ resource "helm_release" "aws_observability" {
   ]
 }
 
+# dcgm-exporter's own pods have real, kubelet-level startup races independent of CloudWatch metrics
+# propagation (confirmed: run 49574948935, 2026-12-15 -- FailedMount "ConfigMap ... not registered"
+# and NetworkNotReady events, 2-5 pod restarts before stabilizing, all self-healed by kubelet's own
+# retry logic, no action needed from us). Waiting here for the pods to actually report Ready, instead
+# of folding that variable startup time into the *_workload_ready resources' fixed propagation-delay
+# sleep, means that sleep only has to cover the one thing it was sized for.
+resource "null_resource" "dcgm_exporter_ready" {
+  count      = local.gpu_suite ? 1 : 0
+  depends_on = [helm_release.aws_observability]
+  provisioner "local-exec" {
+    command = <<-EOT
+      for i in $(seq 1 30); do
+        ${local.kubectl} get pods -l k8s-app=dcgm-exporter -o name 2>/dev/null | grep -q . && break
+        sleep 10
+      done
+      ${local.kubectl} wait --for=condition=Ready pod -l k8s-app=dcgm-exporter --timeout=10m || {
+        echo "--- dcgm-exporter pods never reached Ready ---"
+        ${local.kubectl} get pods -l k8s-app=dcgm-exporter -o wide || true
+        for p in $(${local.kubectl} get pods -l k8s-app=dcgm-exporter -o name); do
+          echo "-- describe $p --"
+          ${local.kubectl} describe "$p" || true
+          echo "-- logs $p --"
+          ${local.kubectl} logs "$p" --all-containers --tail=200 || true
+        done
+      }
+    EOT
+  }
+}
+
 #####################################################################
 # Point the chart's agent at the image under test
 #####################################################################
@@ -929,7 +958,7 @@ resource "null_resource" "multi_gpu_burn" {
 # 6-minute wait as terraform/eks/daemon/otel-gpu's validator).
 resource "null_resource" "gpu_workload_ready" {
   count      = local.is_gpu ? 1 : 0
-  depends_on = [null_resource.restart_pods, null_resource.multi_gpu_burn]
+  depends_on = [null_resource.restart_pods, null_resource.multi_gpu_burn, null_resource.dcgm_exporter_ready]
   provisioner "local-exec" {
     command = "sleep 360"
   }
@@ -1004,7 +1033,7 @@ resource "null_resource" "gpu_burn" {
 # before its pod starts, and they look the same as the stripped gpu-drop GPU (see gpu_filters_test.go).
 resource "null_resource" "gpu_filters_workload_ready" {
   count      = local.is_gpu_filters ? 1 : 0
-  depends_on = [null_resource.restart_pods, null_resource.gpu_burn]
+  depends_on = [null_resource.restart_pods, null_resource.gpu_burn, null_resource.dcgm_exporter_ready]
   provisioner "local-exec" {
     command = "sleep 240"
   }
@@ -1155,7 +1184,7 @@ resource "null_resource" "gpu_burn_dra" {
 # validator).
 resource "null_resource" "gpu_dra_workload_ready" {
   count      = local.is_gpu_dra ? 1 : 0
-  depends_on = [null_resource.restart_pods, null_resource.gpu_burn_dra]
+  depends_on = [null_resource.restart_pods, null_resource.gpu_burn_dra, null_resource.dcgm_exporter_ready]
   provisioner "local-exec" {
     command = "sleep 360"
   }
