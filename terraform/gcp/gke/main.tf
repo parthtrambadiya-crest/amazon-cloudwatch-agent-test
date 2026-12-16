@@ -985,6 +985,17 @@ resource "null_resource" "multi_gpu_burn" {
         done
         exit 1
       }
+      # Rollout success only means the pod reached Ready -- it says nothing about whether the
+      # gpu-burn process inside is actually driving GPU load (confirmed the hard way: run
+      # 49647248769, 2026-12-15 -- rollout succeeded, pod stayed Running, but DCGM_FI_DEV_GPU_UTIL
+      # read a genuine 0 for the pod's whole lifetime per CloudWatch). Capture its own stdout and an
+      # independent nvidia-smi reading unconditionally, not just on rollout failure, so the next
+      # occurrence has direct evidence instead of requiring a CloudWatch lookup after the fact.
+      echo "--- multi-gpu-burn container logs (unconditional) ---"
+      kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default logs -l app=multi-gpu-burn --tail=50 || true
+      echo "--- multi-gpu-burn nvidia-smi (unconditional) ---"
+      POD=$(kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default get pods -l app=multi-gpu-burn -o jsonpath='{.items[0].metadata.name}')
+      kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default exec "$POD" -- nvidia-smi || true
     EOT
   }
 }
