@@ -928,6 +928,16 @@ resource "null_resource" "nvidia_device_plugin_dev_mount" {
 # gpu only: one Deployment on the multi-GPU node, holding 1 of its 2 GPUs. The other 1 stays unused,
 # and the idle single-GPU node never gets a workload -- see dcgm_test.go/multi_gpu_test.go's
 # idle-vs-active and host.type checks.
+#
+# The container needs the same driver-root visibility fix as helm_release.nvidia_device_plugin's own
+# nvidiaDriverRoot -- without it, the container's own dynamic linker can't find libcuda.so.1 at all
+# (confirmed the hard way on a hand-rolled debug cluster, 2026-12-16: deployment rolled out and stayed
+# Running, process attached to the GPU per nvidia-smi, DCGM even reports correlated series for it, but
+# the actual gpu_burn binary crashed at exec time on the missing library -- genuinely zero utilization
+# forever, not a timing issue). DCGM's own pod/container correlation only reflects which cgroup a GPU
+# device node is assigned to, not whether the process using it ever successfully initializes CUDA, so
+# every *correlation*-style check (TestMultiGPUCorrelatedCount, TestDCGMGpuburnContainerName, etc.)
+# passes regardless -- only a genuine utilization check like TestDCGMActiveNodeNonzero catches this.
 resource "null_resource" "multi_gpu_burn" {
   count      = local.is_gpu ? 1 : 0
   depends_on = [null_resource.nvidia_device_plugin_dev_mount]
@@ -960,9 +970,22 @@ resource "null_resource" "multi_gpu_burn" {
             - name: gpu-burn
               image: chrstnhntschl/gpu_burn:latest
               args: ["3600"]
+              env:
+              - name: LD_LIBRARY_PATH
+                value: /usr/local/nvidia/lib64:/lib/x86_64-linux-gnu
+              securityContext:
+                privileged: true
               resources:
                 limits:
                   nvidia.com/gpu: "1"
+              volumeMounts:
+              - name: nvidia-driver-root
+                mountPath: /usr/local/nvidia
+                readOnly: true
+            volumes:
+            - name: nvidia-driver-root
+              hostPath:
+                path: /home/kubernetes/bin/nvidia
       EOF
       kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n default rollout status deployment/multi-gpu-burn --timeout=10m || {
         echo "--- node allocatable ---"
@@ -1011,6 +1034,8 @@ resource "null_resource" "gpu_workload_ready" {
   }
 }
 
+# Same driver-root visibility fix as null_resource.multi_gpu_burn's own container -- see that
+# resource's comment.
 resource "null_resource" "gpu_burn" {
   for_each   = toset(local.gpu_burn_namespaces)
   depends_on = [null_resource.nvidia_device_plugin_dev_mount]
@@ -1047,9 +1072,22 @@ resource "null_resource" "gpu_burn" {
             - name: gpu-burn
               image: chrstnhntschl/gpu_burn:latest
               args: ["3600"]
+              env:
+              - name: LD_LIBRARY_PATH
+                value: /usr/local/nvidia/lib64:/lib/x86_64-linux-gnu
+              securityContext:
+                privileged: true
               resources:
                 limits:
                   nvidia.com/gpu: "1"
+              volumeMounts:
+              - name: nvidia-driver-root
+                mountPath: /usr/local/nvidia
+                readOnly: true
+            volumes:
+            - name: nvidia-driver-root
+              hostPath:
+                path: /home/kubernetes/bin/nvidia
       EOF
       kubectl --kubeconfig='${local_sensitive_file.kubeconfig.filename}' -n ${each.key} rollout status deployment/gpu-burn --timeout=10m || {
         echo "--- node allocatable ---"
