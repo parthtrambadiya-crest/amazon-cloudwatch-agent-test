@@ -36,13 +36,16 @@ var dcgmMetricNamesList = metricNames(dcgmMetrics)
 // Custom pod label constant.
 const podColorLabel = "k8s.pod.label.ci-test.example.com/pod-color"
 
-// hostTypeAttr is used instead of the semconv host.type resource attribute: the deployed
-// amazon-cloudwatch-agent image does not implement GKE host.type detection yet, even with it
-// explicitly enabled in the collector config and with correct IAM/OAuth scope (confirmed directly on
-// throwaway debug clusters -- the real agent logs zero trace for host.type, success or failure,
-// while a vanilla otelcol-contrib build given the identical config/scope resolves it cleanly). Not
-// an architectural GKE gap, just a release-version gap in amazon-cloudwatch-agent's own vendored
-// resourcedetection fork -- worth re-checking once a build that includes it ships.
+// hostTypeAttr is used instead of the semconv host.type resource attribute: as of this writing, the
+// latest released amazon-cloudwatch-agent image does not implement GKE host.type detection, even
+// with it explicitly enabled in the collector config and with correct IAM/OAuth scope (confirmed
+// directly on throwaway debug clusters -- the real agent logs zero trace for host.type, success or
+// failure, while a vanilla otelcol-contrib build given the identical config/scope resolves it
+// cleanly). Traced to the exact cause: amazon-cloudwatch-agent vendors its own fork of
+// resourcedetectionprocessor, and the released v1.300075.0 pins that fork at a commit predating GKE
+// host.type support (added upstream 2026-09-03). The fork's main branch has since picked up that
+// support (commit acb9650ceb97, 2026-12-02), so it's expected in whatever release ships next -- not
+// an architectural GKE gap, just a release lag. Worth re-checking once that release is out.
 // cloud.google.com/gke-nodepool is set automatically by GKE itself
 // on every node (confirmed reliably populated, unlike a custom label we'd have to maintain
 // ourselves), so node pool name is what actually distinguishes nodes here, not a GCE machine-type
