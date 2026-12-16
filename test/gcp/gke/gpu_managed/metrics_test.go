@@ -36,10 +36,14 @@ var dcgmMetricNamesList = metricNames(dcgmMetrics)
 // Custom pod label constant.
 const podColorLabel = "k8s.pod.label.ci-test.example.com/pod-color"
 
-// hostTypeAttr is used instead of the semconv host.type resource attribute: GKE's own `gcp`
-// resourcedetection detector does not actually populate host.type, even with it explicitly enabled
-// in the collector config (confirmed empirically -- a real CloudWatch metric for this cluster had
-// no host.type attribute at all). cloud.google.com/gke-nodepool is set automatically by GKE itself
+// hostTypeAttr is used instead of the semconv host.type resource attribute: the deployed
+// amazon-cloudwatch-agent image does not implement GKE host.type detection yet, even with it
+// explicitly enabled in the collector config and with correct IAM/OAuth scope (confirmed directly on
+// throwaway debug clusters -- the real agent logs zero trace for host.type, success or failure,
+// while a vanilla otelcol-contrib build given the identical config/scope resolves it cleanly). Not
+// an architectural GKE gap, just a release-version gap in amazon-cloudwatch-agent's own vendored
+// resourcedetection fork -- worth re-checking once a build that includes it ships.
+// cloud.google.com/gke-nodepool is set automatically by GKE itself
 // on every node (confirmed reliably populated, unlike a custom label we'd have to maintain
 // ourselves), so node pool name is what actually distinguishes nodes here, not a GCE machine-type
 // string.
