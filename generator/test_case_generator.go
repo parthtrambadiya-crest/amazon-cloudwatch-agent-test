@@ -399,6 +399,15 @@ var testTypeToTestConfig = map[string][]testConfig{
 		// Port of the EKS test/otel/standard checks (kube-state-metrics first). wip until it has two
 		// clean runs in a row.
 		{testDir: "./test/gcp/gke/standard", terraformDir: "terraform/gcp/gke", wip: true},
+		// Ports of the EKS test/otel/gpu_filters, gpu and gpu_dra checks. wip until each has two clean
+		// runs in a row.
+		{testDir: "./test/gcp/gke/gpu_filters", terraformDir: "terraform/gcp/gke", wip: true},
+		{testDir: "./test/gcp/gke/gpu", terraformDir: "terraform/gcp/gke", wip: true},
+		{testDir: "./test/gcp/gke/gpu_dra", terraformDir: "terraform/gcp/gke", wip: true},
+		// GKE's own auto-managed driver path (gpu-driver-version=default), as opposed to the three
+		// suites above, which all self-install the driver via cos-gpu-installer. wip until it has two
+		// clean runs in a row.
+		{testDir: "./test/gcp/gke/gpu_managed", terraformDir: "terraform/gcp/gke", wip: true},
 	},
 	"eks_addon": {
 		{

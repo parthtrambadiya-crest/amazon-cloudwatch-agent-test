@@ -13,8 +13,8 @@ variable "test_dir" {
   type    = string
   default = "./test/gcp/gke"
   validation {
-    condition     = contains(["./test/gcp/gke", "./test/gcp/gke/standard"], var.test_dir)
-    error_message = "test_dir must be \"./test/gcp/gke\" or \"./test/gcp/gke/standard\"."
+    condition     = contains(["./test/gcp/gke", "./test/gcp/gke/standard", "./test/gcp/gke/gpu_filters", "./test/gcp/gke/gpu", "./test/gcp/gke/gpu_dra", "./test/gcp/gke/gpu_managed"], var.test_dir)
+    error_message = "test_dir must be \"./test/gcp/gke\", \"./test/gcp/gke/standard\", \"./test/gcp/gke/gpu_filters\", \"./test/gcp/gke/gpu\", \"./test/gcp/gke/gpu_dra\", or \"./test/gcp/gke/gpu_managed\"."
   }
 }
 
@@ -84,13 +84,71 @@ variable "cwagent_image_tag" {
   description = "Image tag (build_id / commit SHA)."
 }
 
+variable "helm_chart_repo" {
+  type = string
+  # TEMPORARY: points at the fork with GKE dcgm-exporter support (affinityGKE + NVML LD_LIBRARY_PATH
+  # fix, upstream PR aws-observability/helm-charts#391) plus the host.type fix this suite also needs on
+  # top of it (no write access to push the second onto the PR's own branch). Revert to the real
+  # upstream URL once #391 merges or an equivalent fix lands there. The CI dispatch must also pass
+  # helm_chart_branch=feat/gcp-host-type explicitly -- the workflow's own branch-resolution step only
+  # looks at aws-observability/helm-charts' release-* branches otherwise.
+  default = "https://github.com/AniketK-Crest/helm-charts.git"
+}
+
 variable "helm_chart_branch" {
-  type    = string
-  default = "main"
+  type = string
+  # TEMPORARY, paired with helm_chart_repo's own fork override above -- see that variable's comment.
+  default = "feat/gcp-host-type"
 }
 
 variable "helm_set_values" {
   type        = map(string)
   description = "Additional chart values applied after the suite's own values."
   default     = {}
+}
+
+# gpu_filters, gpu and gpu_dra: the multi-GPU node pool all three suites share. nvidia-tesla-t4 x2
+# fits on an n1-standard-4 (GCP's documented valid vCPU range for 2 T4s is 1-48 vCPUs). 2, not 4: the
+# per-device correlation tests only need 1 claimed/correlated GPU plus 1 unclaimed/uncorrelated one to
+# meaningfully test per-device logic, and a smaller accelerator count is a smaller, easier-to-satisfy
+# capacity request -- confirmed via Cloud Logging that 4xT4 in us-east1-c hit a real GCE_STOCKOUT
+# (2026-12-14), not a code problem.
+variable "gke_gpu_machine_type" {
+  type    = string
+  default = "n1-standard-4"
+}
+
+variable "gke_gpu_accelerator_type" {
+  type    = string
+  default = "nvidia-tesla-t4"
+}
+
+variable "gke_gpu_accelerator_count" {
+  type    = number
+  default = 2
+}
+
+# gpu_dra only: NVIDIA's GPU DRA driver chart, which replaces the device plugin for that suite.
+variable "nvidia_dra_repo" {
+  type    = string
+  default = "https://helm.ngc.nvidia.com/nvidia"
+}
+
+variable "nvidia_dra_chart_version" {
+  type        = string
+  description = "Empty string lets Helm pick the chart's latest version."
+  default     = ""
+}
+
+# gpu only: the idle single-GPU node pool, contrasted against the multi-GPU node above.
+# nvidia-tesla-t4 x1 fits on an n1-standard-2 (GCP's documented valid vCPU range for 1 T4 is 1-48).
+# The Go tests tell nodes apart by the cloud.google.com/gke-nodepool label (gpu-single vs gpu-multi),
+# not by machine type, so this value no longer has to differ from gke_gpu_machine_type above for test
+# correctness -- it's set smaller here purely because the idle node doesn't need the larger size.
+# (Confirmed the hard way this once mattered: this value had regressed to match gke_gpu_machine_type
+# while host.type-label-based filtering was still in use, silently merging both node pools' DCGM
+# series together and failing every idle-node-specific check -- run 49625381627, 2026-12-15.)
+variable "gke_gpu_single_machine_type" {
+  type    = string
+  default = "n1-standard-2"
 }

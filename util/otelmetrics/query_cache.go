@@ -33,15 +33,16 @@ type cacheEntry struct {
 // Each unique metric name is queried exactly once; subsequent calls return cached data.
 // Concurrent requests for the same metric are deduplicated via singleflight.
 type QueryCache struct {
-	mu         sync.RWMutex
-	filtered   map[string]cacheEntry
-	unfiltered map[string]cacheEntry
-	client     *OtelMetricsClient
-	cluster    string
-	hostTypes  []string
-	registry   *SourceRegistry
-	sem        chan struct{}
-	inflight   map[string]chan struct{} // dedup concurrent fetches for same key
+	mu           sync.RWMutex
+	filtered     map[string]cacheEntry
+	unfiltered   map[string]cacheEntry
+	client       *OtelMetricsClient
+	cluster      string
+	hostTypes    []string
+	hostTypeAttr string
+	registry     *SourceRegistry
+	sem          chan struct{}
+	inflight     map[string]chan struct{} // dedup concurrent fetches for same key
 }
 
 // QueryCacheOption configures optional QueryCache behavior.
@@ -49,6 +50,17 @@ type QueryCacheOption func(*QueryCache)
 
 func WithHostTypes(hostTypes []string) QueryCacheOption {
 	return func(qc *QueryCache) { qc.hostTypes = hostTypes }
+}
+
+// WithHostTypeAttribute overrides which resource attribute carries the host-type value used to
+// split queries across hosts (default "host.type"). GKE's own `gcp` resourcedetection detector
+// does not actually populate host.type even with it explicitly enabled in the collector config --
+// confirmed empirically: a real CloudWatch metric for a GPU suite had no host.type attribute at
+// all, while a node label we already apply (k8s.node.label.*) promoted correctly. gpu/gpu_dra set
+// this to a node label we set ourselves (k8s.node.label.ci-test.example.com/host-type) instead of
+// relying on resourcedetection for it.
+func WithHostTypeAttribute(attr string) QueryCacheOption {
+	return func(qc *QueryCache) { qc.hostTypeAttr = attr }
 }
 
 func WithSourceRegistry(registry *SourceRegistry) QueryCacheOption {
@@ -61,11 +73,12 @@ func WithMaxConcurrency(n int) QueryCacheOption {
 
 func NewQueryCache(client *OtelMetricsClient, clusterName string, opts ...QueryCacheOption) *QueryCache {
 	qc := &QueryCache{
-		filtered:   make(map[string]cacheEntry),
-		unfiltered: make(map[string]cacheEntry),
-		inflight:   make(map[string]chan struct{}),
-		client:     client,
-		cluster:    clusterName,
+		filtered:     make(map[string]cacheEntry),
+		unfiltered:   make(map[string]cacheEntry),
+		inflight:     make(map[string]chan struct{}),
+		client:       client,
+		cluster:      clusterName,
+		hostTypeAttr: "host.type",
 	}
 	for _, opt := range opts {
 		opt(qc)
@@ -162,7 +175,7 @@ func (qc *QueryCache) fetchFiltered(ctx context.Context, metricName string) cach
 	}
 
 	if clusterScopedOnly {
-		promql := fmt.Sprintf(`%s"@resource.k8s.cluster.name"="%s","@resource.host.type"=""}`, sel, escaped)
+		promql := fmt.Sprintf(`%s"@resource.k8s.cluster.name"="%s","@resource.%s"=""}`, sel, escaped, qc.hostTypeAttr)
 		r, err := qc.client.Query(ctx, promql)
 		if err != nil {
 			firstErr = err
@@ -188,7 +201,7 @@ func (qc *QueryCache) fetchFiltered(ctx context.Context, metricName string) cach
 					ch <- queryResult{err: ctx.Err()}
 					return
 				}
-				promql := fmt.Sprintf(`%s"@resource.k8s.cluster.name"="%s","@resource.host.type"="%s"}`, sel, escaped, hostType)
+				promql := fmt.Sprintf(`%s"@resource.k8s.cluster.name"="%s","@resource.%s"="%s"}`, sel, escaped, qc.hostTypeAttr, hostType)
 				r, err := qc.client.Query(ctx, promql)
 				ch <- queryResult{results: r, err: err}
 			}(ht)
