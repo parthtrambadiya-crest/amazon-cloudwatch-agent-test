@@ -79,3 +79,21 @@ variable "cwagent_image_tag" {
   type        = string
   description = "Image tag (build_id / commit SHA)."
 }
+
+variable "helm_chart_repo" {
+  type        = string
+  description = "Git URL of the Helm chart repository to install the agent from."
+  default     = "https://github.com/aws-observability/helm-charts.git"
+}
+
+variable "helm_chart_branch" {
+  type        = string
+  description = "Branch (or tag) of helm_chart_repo to install the agent from."
+  default     = "main"
+}
+
+variable "helm_set_values" {
+  type        = map(string)
+  description = "Additional chart values applied after the suite's own values."
+  default     = {}
+}
